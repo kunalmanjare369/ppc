@@ -1,0 +1,42 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body { background: #f6f7f9; color: #0f172a; font-family: var(--font-geist-sans), system-ui, sans-serif; }
+
+@layer components {
+  .btn { @apply inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50; }
+  .btn-primary { @apply inline-flex items-center gap-1 rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40; }
+  .btn-danger { @apply inline-flex items-center rounded-md border border-red-300 bg-white px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50; }
+  .input { @apply rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100; }
+  .card { @apply rounded-lg border border-slate-200 bg-white p-4; }
+  .h1 { @apply text-xl font-semibold text-slate-900; }
+  .muted { @apply text-sm text-slate-500; }
+  .chip { @apply inline-block rounded px-1.5 py-0.5 text-xs font-medium; }
+}
+
+/* Spreadsheet table */
+.grid-table { border-collapse: separate; border-spacing: 0; font-size: 12.5px; width: max-content; min-width: 100%; }
+.grid-table th { position: sticky; top: 0; background: #f1f5f9; color: #334155; font-weight: 600; text-align: center; padding: 6px 8px; border-bottom: 1px solid #cbd5e1; border-right: 1px solid #e2e8f0; white-space: nowrap; z-index: 3; }
+.grid-table thead tr:nth-child(2) th { top: 29px; }
+.grid-table th.grp { background: #e2e8f0; color: #1e293b; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; border-right: 2px solid #cbd5e1; }
+.grid-table th.grp.empty { background: #f1f5f9; }
+.grid-table td { padding: 3px 8px; border-bottom: 1px solid #eef2f6; border-right: 1px solid #f1f5f9; white-space: nowrap; background: white; }
+.grid-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.grid-table td.sticky-col, .grid-table th.sticky-col { overflow: hidden; text-overflow: ellipsis; }
+.grid-table td.sticky-col { background: #fff; }
+.grid-table tr:hover td { background: #f8fafc; }
+.grid-table td.editable { padding: 0; background: #fffbeb; }
+.grid-table td.editable input, .grid-table td.editable select { width: 100%; min-width: 64px; padding: 3px 8px; background: transparent; text-align: right; font-variant-numeric: tabular-nums; outline: none; }
+.grid-table td.editable select { text-align: left; }
+.grid-table td.editable input:focus, .grid-table td.editable select:focus { background: #fff; box-shadow: inset 0 0 0 2px #6366f1; }
+.grid-table tfoot td { position: sticky; bottom: 0; background: #f1f5f9; font-weight: 600; border-top: 1px solid #cbd5e1; }
+.grid-table .bad { color: #b91c1c; font-weight: 600; }
+.grid-table td.bad-bg { background: #fef2f2; color: #b91c1c; font-weight: 600; }
+.grid-table td.warn-bg { background: #fffbeb; color: #92400e; }
+.grid-table td.good-bg { background: #f0fdf4; color: #166534; }
+.grid-table td.out { background: #eef2ff; font-weight: 600; color: #3730a3; }
+.grid-table td.dim { color: #94a3b8; }
