@@ -2,7 +2,7 @@
 import { Fragment, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { deleteRows } from "@/app/actions";
+import { deleteRows, saveRows } from "@/app/actions";
 import { applyToPlan } from "./actions";
 import { latestDemand, locationName, partKey } from "@/lib/demand";
 import { ymOf, ymIso, ymLabel } from "@/lib/mail-schedule";
@@ -17,6 +17,19 @@ function Kpi({ label, value, tone, sub }: { label: string; value: string | numbe
       <div className="text-xs font-medium text-slate-500">{label}</div>
       <div className={`mt-1 text-2xl font-bold tabular-nums ${tone}`}>{value}</div>
       {sub && <div className="mt-0.5 text-xs text-slate-400">{sub}</div>}
+    </div>
+  );
+}
+
+/** Type part of our code or name, pick from the list, press Link. */
+function LinkPicker({ products, onPick }: { products: DemandData["products"]; onPick: (id: string) => void }) {
+  const [v, setV] = useState("");
+  const label = (p: DemandData["products"][number]) => `${p.code} · ${p.name}`;
+  const hit = products.find((p) => label(p) === v);
+  return (
+    <div className="flex min-w-72 gap-1.5">
+      <input className="input min-w-0 flex-1 py-1.5 text-xs" list="fg-list" placeholder="Search our part no. / name…" value={v} onChange={(e) => setV(e.target.value)} />
+      <button className="btn-primary px-3 py-1.5 text-xs" disabled={!hit} onClick={() => hit && onPick(hit.id)}>Link</button>
     </div>
   );
 }
@@ -72,10 +85,20 @@ export function RequirementsView({ data, plans }: { data: DemandData; plans: Pla
   }
   const fgRows = [...byFg].filter(([, r]) => r.some(Boolean)).sort((a, b) => (fg.get(a[0])?.code ?? "").localeCompare(fg.get(b[0])?.code ?? ""));
 
+  const maps = data.links
+    .filter((m) => (!cust || m.customer_id === cust) && (!ql || [m.customer_part_no, m.description, fg.get(m.product_id ?? "")?.code, fg.get(m.product_id ?? "")?.name].some((x) => x?.toLowerCase().includes(ql))))
+    .sort((a, b) => Number(!!a.product_id) - Number(!!b.product_id) || (custName.get(a.customer_id) ?? "").localeCompare(custName.get(b.customer_id) ?? "") || a.customer_part_no.localeCompare(b.customer_part_no));
+
   const copyNew = () => {
-    const txt = ["New customer part numbers — please create part no. in our system:", ...uniqNew.map((d) => `${custName.get(d.customer_id)} | ${d.part} | ${d.desc}`)].join("\n");
+    const txt = ["New customer part numbers — please create part no. in our system:", ...uniqNew.map((d) => `${custName.get(d.customer_id)} | ${d.part} | ${d.desc} | ${locationName(locById.get(d.location_id) ?? { city: "", plant: "" })}`)].join("\n");
     navigator.clipboard.writeText(txt).then(() => setCopied(true));
   };
+  const linkTo = (customer_id: string, customer_part_no: string, description: string, product_id: string) =>
+    start(async () => {
+      const r = await saveRows("customer_parts", [{ customer_id, customer_part_no, description, product_id }]);
+      setMsg(r.ok ? `Linked ${customer_part_no} = ${fg.get(product_id)?.code}.` : "Error: " + r.error);
+      if (r.ok) router.refresh();
+    });
   const send = () =>
     start(async () => {
       const plan = plans.find((p) => p.id === planId);
@@ -96,6 +119,9 @@ export function RequirementsView({ data, plans }: { data: DemandData; plans: Pla
 
   return (
     <div className="space-y-5">
+      <datalist id="fg-list">
+        {data.products.map((p) => <option key={p.id} value={`${p.code} · ${p.name}`} />)}
+      </datalist>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <Kpi label="Customers" value={data.customers.length} tone="text-slate-900" />
         <Kpi label="Delivery locations" value={data.locations.length} tone="text-sky-700" />
@@ -105,20 +131,42 @@ export function RequirementsView({ data, plans }: { data: DemandData; plans: Pla
       </div>
 
       {uniqNew.length > 0 && (
-        <div className="rounded-2xl border border-rose-200 bg-rose-50/60 p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="font-semibold text-rose-800">{uniqNew.length} customer part{uniqNew.length > 1 ? "s are" : " is"} not in our system</div>
-              <div className="text-xs text-rose-700/80">Ask R&amp;D to create the part number, then link it in Customers &amp; locations.</div>
+        <div className="overflow-hidden rounded-2xl border border-rose-200 bg-white shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-rose-50 to-white px-5 py-4">
+            <div className="flex items-center gap-3">
+              <span className="grid h-10 w-10 place-items-center rounded-xl bg-rose-100 text-lg font-bold text-rose-700">{uniqNew.length}</span>
+              <div>
+                <div className="font-semibold text-rose-900">Customer part{uniqNew.length > 1 ? "s" : ""} not in our system</div>
+                <div className="text-xs text-rose-700/80">New part: ask R&amp;D to create it. Already exists under another number? Link it on the right.</div>
+              </div>
             </div>
             <button className="btn" onClick={copyNew}>{copied ? "Copied ✓" : "Copy list for R&D"}</button>
           </div>
-          <div className="mt-3 flex max-h-32 flex-wrap gap-1.5 overflow-y-auto">
-            {uniqNew.map((d) => (
-              <span key={d.customer_id + d.part} className="chip bg-white text-rose-700 ring-1 ring-rose-200" title={d.desc}>
-                {custName.get(d.customer_id)} · <b className="font-mono">{d.part}</b>
-              </span>
-            ))}
+          <div className="max-h-96 divide-y divide-rose-100 overflow-auto">
+            {uniqNew.map((d) => {
+              const same = newParts.filter((x) => x.customer_id === d.customer_id && partKey(x.part) === partKey(d.part));
+              const where = [...new Set(same.map((x) => locById.get(x.location_id)).filter(Boolean).map((l) => locationName(l!)))];
+              const qty = same.reduce((s, x) => s + (x.cells.get(months[0])?.qty ?? 0), 0);
+              return (
+                <div key={d.customer_id + d.part} className="flex flex-wrap items-center gap-x-6 gap-y-3 px-5 py-3.5">
+                  <div className="min-w-60 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="whitespace-nowrap rounded-lg bg-rose-50 px-2 py-1 font-mono text-sm font-semibold text-rose-700 ring-1 ring-rose-200">{d.part}</span>
+                      <span className="text-sm font-medium text-slate-800">{custName.get(d.customer_id)}</span>
+                    </div>
+                    <div className="mt-1.5 text-sm text-slate-700">{d.desc || <span className="text-slate-400">No description in the mail</span>}</div>
+                    <div className="mt-1 text-xs text-slate-500">
+                      Delivered to {where.join(", ")}
+                      {months[0] && <> · <b className="text-slate-700">{fmt(qty)}</b> in {ymLabel(ymOf(months[0]))}</>}
+                    </div>
+                  </div>
+                  <div className="w-full sm:w-auto">
+                    <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-slate-400">Already exists? Link to our part</div>
+                    <LinkPicker products={data.products} onPick={(id) => linkTo(d.customer_id, d.part, d.desc, id)} />
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
@@ -146,8 +194,9 @@ export function RequirementsView({ data, plans }: { data: DemandData; plans: Pla
           <table className="w-full text-sm">
             <thead className="sticky top-0 z-10 bg-slate-50 text-left text-xs text-slate-500">
               <tr>
-                <th className="p-2 pl-4">Their part no.</th>
-                <th className="p-2">Our FG</th>
+                <th className="p-2 pl-4">Customer part no. &amp; description</th>
+                <th className="w-8 p-2" />
+                <th className="p-2">Our part no. &amp; description</th>
                 {months.map((m, j) => (
                   <th key={m} className="whitespace-nowrap p-2 text-right">{ymLabel(ymOf(m))}{j === 0 && <div className="text-[10px] font-normal text-slate-400">this month</div>}</th>
                 ))}
@@ -159,7 +208,7 @@ export function RequirementsView({ data, plans }: { data: DemandData; plans: Pla
                 return (
                   <Fragment key={lid}>
                     <tr className="bg-brand-50/60">
-                      <td colSpan={2 + months.length} className="px-4 py-2">
+                      <td colSpan={3 + months.length} className="px-4 py-2">
                         <span className="font-semibold text-slate-900">{custName.get(list[0].customer_id)}</span>
                         <span className="text-slate-400"> › </span>
                         <span className="font-medium text-brand-800">{l ? locationName(l) : "?"}</span>
@@ -173,10 +222,20 @@ export function RequirementsView({ data, plans }: { data: DemandData; plans: Pla
                       return (
                         <tr key={d.part} className="border-t border-slate-100">
                           <td className="p-2 pl-4">
-                            <div className="font-mono text-xs font-medium">{d.part}</div>
-                            <div className="max-w-64 truncate text-xs text-slate-500" title={d.desc}>{d.desc}</div>
+                            <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-xs font-semibold text-slate-800">{d.part}</span>
+                            <div className="mt-1 max-w-64 truncate text-xs text-slate-500" title={d.desc}>{d.desc}</div>
                           </td>
-                          <td className="p-2 text-xs">{p ? <><div className="font-medium">{p.code}</div><div className="max-w-56 truncate text-slate-500">{p.name}</div></> : <span className="chip bg-rose-100 text-rose-700">NEW — not in system</span>}</td>
+                          <td className="p-2 text-center"><span className={`grid h-6 w-6 place-items-center rounded-full text-xs font-bold ${p ? "bg-brand-100 text-brand-800" : "bg-rose-100 text-rose-600"}`}>{p ? "=" : "?"}</span></td>
+                          <td className="p-2">
+                            {p ? (
+                              <>
+                                <span className="rounded-md bg-brand-50 px-1.5 py-0.5 font-mono text-xs font-semibold text-brand-800">{p.code}</span>
+                                <div className="mt-1 max-w-64 truncate text-xs text-slate-500" title={p.name}>{p.name}</div>
+                              </>
+                            ) : (
+                              <span className="chip bg-rose-100 text-rose-700">New part — not in system</span>
+                            )}
+                          </td>
                           {months.map((m) => {
                             const c = d.cells.get(m);
                             return (
@@ -190,7 +249,7 @@ export function RequirementsView({ data, plans }: { data: DemandData; plans: Pla
                       );
                     })}
                     <tr className="border-t border-slate-200 text-xs text-slate-500">
-                      <td colSpan={2} className="p-2 pl-4 text-right">Location total</td>
+                      <td colSpan={3} className="p-2 pl-4 text-right">Location total</td>
                       {months.map((m) => (
                         <td key={m} className="p-2 text-right font-medium tabular-nums">{fmt(list.reduce((s, d) => s + (d.cells.get(m)?.qty ?? 0), 0))}</td>
                       ))}
@@ -201,6 +260,39 @@ export function RequirementsView({ data, plans }: { data: DemandData; plans: Pla
             </tbody>
           </table>
           {!rows.length && <p className="muted p-4">{demand.length ? "Nothing matches these filters." : "No schedules uploaded yet."}</p>}
+        </div>
+      </div>
+
+      <div className="card space-y-3 p-0">
+        <div className="flex flex-wrap items-end justify-between gap-2 p-4 pb-0">
+          <div>
+            <h2 className="font-semibold text-slate-900">Part number mapping</h2>
+            <p className="muted">Customer part no. = our part no., with both descriptions. Change a link in Customers &amp; locations.</p>
+          </div>
+          <span className="chip bg-brand-50 text-brand-700">{maps.filter((m) => m.product_id).length} linked</span>
+        </div>
+        <div className="max-h-[50vh] overflow-auto">
+          <table className="w-full text-sm">
+            <thead className="sticky top-0 bg-slate-50 text-left text-xs text-slate-500">
+              <tr><th className="p-2 pl-4">Customer</th><th className="p-2">Customer part no.</th><th className="p-2">Customer description</th><th className="w-8 p-2" /><th className="p-2">Our part no.</th><th className="p-2 pr-4">Our description</th></tr>
+            </thead>
+            <tbody>
+              {maps.map((m) => {
+                const p = fg.get(m.product_id ?? "");
+                return (
+                  <tr key={m.customer_id + m.customer_part_no} className="border-t border-slate-100">
+                    <td className="p-2 pl-4 text-xs font-medium text-slate-700">{custName.get(m.customer_id)}</td>
+                    <td className="p-2"><span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-xs font-semibold text-slate-800">{m.customer_part_no}</span></td>
+                    <td className="p-2 text-xs text-slate-600">{m.description}</td>
+                    <td className="p-2 text-center"><span className={`grid h-6 w-6 place-items-center rounded-full text-xs font-bold ${p ? "bg-brand-100 text-brand-800" : "bg-rose-100 text-rose-600"}`}>{p ? "=" : "?"}</span></td>
+                    <td className="p-2">{p ? <span className="rounded-md bg-brand-50 px-1.5 py-0.5 font-mono text-xs font-semibold text-brand-800">{p.code}</span> : <span className="chip bg-rose-100 text-rose-700">New part</span>}</td>
+                    <td className="p-2 pr-4 text-xs text-slate-600">{p?.name}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {!maps.length && <p className="muted p-4">No part numbers yet.</p>}
         </div>
       </div>
 
