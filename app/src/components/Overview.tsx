@@ -1,27 +1,44 @@
 import Link from "next/link";
 import { computePlan, pct, fmt1, type PlanData } from "@/lib/engine";
 import { fmt, lakh } from "@/lib/format";
+import { Icon } from "@/components/Nav";
 
 type Tone = "bad" | "warn" | "ok";
 const TONE: Record<Tone, [string, string]> = { bad: ["bg-red-50 text-red-700", "Action"], warn: ["bg-amber-50 text-amber-800", "Watch"], ok: ["bg-brand-50 text-brand-700", "OK"] };
 
+// one colour per card: icon tile, highlighted bar, other bars (text stays neutral)
+const ACCENT = {
+  green: ["bg-brand-50 text-brand-700", "bg-brand-600", "bg-brand-200"],
+  sky: ["bg-sky-50 text-sky-700", "bg-sky-600", "bg-sky-200"],
+  violet: ["bg-violet-50 text-violet-700", "bg-violet-600", "bg-violet-200"],
+  orange: ["bg-orange-50 text-orange-700", "bg-orange-500", "bg-orange-200"],
+  rose: ["bg-rose-50 text-rose-700", "bg-rose-600", "bg-rose-200"],
+  teal: ["bg-teal-50 text-teal-700", "bg-teal-600", "bg-teal-200"],
+} as const;
+type Accent = keyof typeof ACCENT;
+
 /** 6 tiny bars, this month highlighted; hover shows month and value. */
-function Spark({ values, labels, fmtV, dark }: { values: number[]; labels: string[]; fmtV: (v: number) => string; dark?: boolean }) {
+function Spark({ values, labels, fmtV, dark, accent = "green" }: { values: number[]; labels: string[]; fmtV: (v: number) => string; dark?: boolean; accent?: Accent }) {
   const max = Math.max(1, ...values);
   return (
     <div className="flex h-10 items-end gap-[3px]" aria-hidden>
       {values.map((v, i) => (
-        <div key={i} title={`${labels[i]}: ${fmtV(v)}`} className={`w-2 rounded-t-[3px] ${i === 0 ? (dark ? "bg-brand-300" : "bg-brand-600") : dark ? "bg-white/20" : "bg-brand-200"}`} style={{ height: `${Math.max(6, (v / max) * 100)}%` }} />
+        <div key={i} title={`${labels[i]}: ${fmtV(v)}`} className={`w-2 rounded-t-[3px] ${i === 0 ? (dark ? "bg-brand-300" : ACCENT[accent][1]) : dark ? "bg-white/20" : ACCENT[accent][2]}`} style={{ height: `${Math.max(6, (v / max) * 100)}%` }} />
       ))}
     </div>
   );
 }
 
-function Kpi({ label, value, sub, tone, spark, hero }: { label: string; value: string; sub?: string; tone?: Tone; spark?: React.ReactNode; hero?: boolean }) {
+function Kpi({ label, value, sub, tone, spark, hero, icon, accent = "green" }: { label: string; value: string; sub?: string; tone?: Tone; spark?: React.ReactNode; hero?: boolean; icon: string; accent?: Accent }) {
   return (
     <div className={hero ? "relative overflow-hidden rounded-2xl bg-gradient-to-br from-brand-800 to-brand-950 p-5 text-white shadow-lg shadow-brand-900/20" : "card"}>
       <div className="flex items-start justify-between gap-2">
-        <div className={`text-xs font-medium ${hero ? "text-white/70" : "text-slate-500"}`}>{label}</div>
+        <div className="flex items-center gap-2.5">
+          <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${hero ? "bg-white/12 text-brand-200" : ACCENT[accent][0]}`}>
+            <Icon name={icon} className="h-[18px] w-[18px]" />
+          </span>
+          <div className={`text-xs font-medium ${hero ? "text-white/70" : "text-slate-500"}`}>{label}</div>
+        </div>
         {tone && <span className={`chip ${TONE[tone][0]}`}>{TONE[tone][1]}</span>}
       </div>
       <div className="mt-2 flex items-end justify-between gap-3">
@@ -109,37 +126,46 @@ export function Overview({ data }: { data: PlanData }) {
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         <Kpi
           hero
+          icon="production"
           label={`Production plan · ${M[0]}`}
           value={fmt(r.totals.production[0])}
           sub={`pcs · ${fmt(r.fg.filter((f) => f.net.orders[0] > 0).length)} FGs to build`}
           spark={<Spark dark values={r.totals.production} labels={M} fmtV={fmt} />}
         />
         <Kpi
+          icon="sales"
+          accent="sky"
           label={`Customer sales plan · ${M[0]}`}
           value={fmt(r.totals.sales[0])}
           sub={`next month ${fmt(r.totals.sales[1] ?? 0)}`}
-          spark={<div className="flex flex-col items-end gap-1"><Delta a={r.totals.sales[0]} b={r.totals.sales[1]} /><Spark values={r.totals.sales} labels={M} fmtV={fmt} /></div>}
+          spark={<div className="flex flex-col items-end gap-1"><Delta a={r.totals.sales[0]} b={r.totals.sales[1]} /><Spark accent="sky" values={r.totals.sales} labels={M} fmtV={fmt} /></div>}
         />
         <Kpi
+          icon="rupee"
+          accent="violet"
           label={`Purchase value · ${M[0]}`}
           value={lakh(r.totals.purchaseValue[0])}
           sub={`RM stock now ${lakh(r.totals.openingRmValue)}`}
-          spark={<Spark values={r.totals.purchaseValue} labels={M} fmtV={lakh} />}
+          spark={<Spark accent="violet" values={r.totals.purchaseValue} labels={M} fmtV={lakh} />}
         />
         <Kpi
+          icon="gauge"
+          accent="orange"
           label="Lines over capacity"
           value={`${overloaded} / ${r.lines.length}`}
           sub="lines this month"
           tone={overloaded ? "bad" : "ok"}
-          spark={<Spark values={overByMonth} labels={M} fmtV={String} />}
+          spark={<Spark accent="orange" values={overByMonth} labels={M} fmtV={String} />}
         />
-        <Kpi label="Material at risk" value={String(shortParts)} sub="child parts short this month" tone={shortParts ? "bad" : "ok"} />
+        <Kpi icon="alert" accent="rose" label="Material at risk" value={String(shortParts)} sub="child parts short this month" tone={shortParts ? "bad" : "ok"} />
         <Kpi
+          icon="people"
+          accent="teal"
           label="Manpower need"
           value={fmt1(mpNeed)}
           sub={`available ${avail} · gap ${fmt1(avail - mpNeed)}`}
           tone={avail && mpNeed > avail ? "warn" : "ok"}
-          spark={<Spark values={r.manpower} labels={M} fmtV={fmt1} />}
+          spark={<Spark accent="teal" values={r.manpower} labels={M} fmtV={fmt1} />}
         />
       </div>
 

@@ -12,6 +12,12 @@ const ICON: Record<string, string> = {
   parts: "M12 3l9 5-9 5-9-5z M3 13l9 5 9-5",
   lines: "M3 21V10l6 4v-4l6 4V5h6v16z M7 18h2 M13 18h2",
   import: "M12 15V3 M7 8l5-5 5 5 M4 21h16",
+  production: "M3 21V10l6 4v-4l6 4V5h6v16z M7 18h2 M13 18h2",
+  sales: "M3 17l6-6 4 4 8-8 M15 7h6v6",
+  rupee: "M6 4h12 M6 9h12 M9 4c4 0 6 2 6 5s-2.5 5-6 5H7l8 7",
+  gauge: "M12 14l4-4 M3.5 19a9.5 9.5 0 1 1 17 0z",
+  alert: "M12 3l10 18H2z M12 10v4 M12 17h.01",
+  people: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M2 21v-1a6 6 0 0 1 12 0v1 M16 3.5a4 4 0 0 1 0 7 M22 21v-1a6 6 0 0 0-4-5.6",
   guide: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M9.6 9.2a2.5 2.5 0 1 1 3.4 2.3c-.7.3-1 .9-1 1.6 M12 17h.01",
 };
 export function Icon({ name, className = "h-[18px] w-[18px]" }: { name: string; className?: string }) {
