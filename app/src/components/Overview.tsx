@@ -2,6 +2,7 @@ import Link from "next/link";
 import { computePlan, pct, fmt1, type PlanData } from "@/lib/engine";
 import { fmt, lakh } from "@/lib/format";
 import { Icon } from "@/components/Nav";
+import { ActionList } from "@/components/ActionList";
 
 type Tone = "bad" | "warn" | "ok";
 const TONE: Record<Tone, [string, string]> = { bad: ["bg-red-50 text-red-700", "Action"], warn: ["bg-amber-50 text-amber-800", "Watch"], ok: ["bg-brand-50 text-brand-700", "OK"] };
@@ -208,27 +209,7 @@ export function Overview({ data }: { data: PlanData }) {
           <p className="mt-3 text-xs text-slate-500">Load = production plan ÷ (per-shift capacity × planned shifts × working days).</p>
         </section>
 
-        <section className="card">
-          <div className="mb-3 flex items-baseline justify-between">
-            <h2 className="text-base font-semibold">Action list</h2>
-            <span className="chip bg-slate-100 text-slate-600">{r.alerts.length} items</span>
-          </div>
-          <ul className="max-h-80 space-y-1.5 overflow-auto text-sm">
-            {r.alerts.slice(0, 60).map((a, i) => (
-              <li key={i} className="flex gap-2">
-                <span className={`chip shrink-0 ${a.level === "red" ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-800"}`}>{a.area}</span>
-                {a.href ? (
-                  <Link href={a.href.startsWith("/") ? a.href : `${base}/${a.href}`} className="hover:underline">
-                    {a.text}
-                  </Link>
-                ) : (
-                  a.text
-                )}
-              </li>
-            ))}
-            {!r.alerts.length && <li className="text-emerald-700">All clear: capacity, material and manpower are covered.</li>}
-          </ul>
-        </section>
+        <ActionList alerts={r.alerts} base={base} months={r.months} />
       </div>
 
       <section className="card overflow-auto">
