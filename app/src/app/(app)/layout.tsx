@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 
 export default async function AppLayout({ children }: LayoutProps<"/">) {
   const sb = await createClient();
-  const { data } = await sb.auth.getUser();
+  const { data } = await sb.auth.getClaims();
   return (
     <div className="flex min-h-screen">
       <aside className="sticky top-0 flex h-screen w-52 shrink-0 flex-col border-r border-slate-200 bg-white p-3">
@@ -14,7 +14,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
         </div>
         <Nav />
         <form action={signOut} className="mt-auto border-t border-slate-100 px-3 pt-3">
-          <div className="truncate text-xs text-slate-500">{data.user?.email}</div>
+          <div className="truncate text-xs text-slate-500">{data?.claims.email}</div>
           <button className="mt-1 text-xs text-indigo-700">Sign out</button>
         </form>
       </aside>

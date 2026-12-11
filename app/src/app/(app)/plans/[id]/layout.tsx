@@ -1,12 +1,11 @@
 import { notFound } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { getPlan } from "@/lib/data";
 import { Tabs } from "@/components/Nav";
 import { monthLabels } from "@/lib/engine";
 
 export default async function PlanLayout({ children, params }: LayoutProps<"/plans/[id]">) {
   const { id } = await params;
-  const sb = await createClient();
-  const { data: plan } = await sb.from("plans").select("*").eq("id", id).maybeSingle();
+  const plan = await getPlan(id);
   if (!plan) notFound();
   const months = monthLabels(plan.start_month, plan.working_days.length);
   return (

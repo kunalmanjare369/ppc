@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
 import type { PlanData, Plan } from "@/lib/engine";
 
@@ -17,11 +18,17 @@ export async function latestPlanId(): Promise<string | null> {
   return (await listPlans())[0]?.id ?? null;
 }
 
-export async function loadPlan(id: string): Promise<PlanData | null> {
+// cache(): the plan layout and the page share one fetch per request
+export const getPlan = cache(async (id: string) => {
   const sb = await createClient();
-  const { data: plan } = await sb.from("plans").select("*").eq("id", id).maybeSingle();
-  if (!plan) return null;
-  const [lines, products, parts, bom, planProducts, planLines, planParts] = await Promise.all([
+  const { data } = await sb.from("plans").select("*").eq("id", id).maybeSingle();
+  return data as Plan | null;
+});
+
+export const loadPlan = cache(async (id: string): Promise<PlanData | null> => {
+  const sb = await createClient();
+  const [plan, lines, products, parts, bom, planProducts, planLines, planParts] = await Promise.all([
+    getPlan(id),
     all(sb.from("lines").select("*").order("sort").order("name")),
     all(sb.from("products").select("*").eq("active", true).order("sort").order("code")),
     all(sb.from("parts").select("*").order("code").limit(10000)),
@@ -30,8 +37,9 @@ export async function loadPlan(id: string): Promise<PlanData | null> {
     all(sb.from("plan_lines").select("*").eq("plan_id", id)),
     all(sb.from("plan_parts").select("*").eq("plan_id", id).limit(10000)),
   ]);
+  if (!plan) return null;
   return { plan, lines, products, parts, bom, planProducts, planLines, planParts } as PlanData;
-}
+});
 
 export async function loadMasters() {
   const sb = await createClient();
