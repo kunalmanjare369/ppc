@@ -21,6 +21,7 @@ const ICON: Record<string, string> = {
   demand: "M9 4h6v3H9z M6 5.5H5V21h14V5.5h-1 M8.5 11h7 M8.5 14.5h7 M8.5 18h4",
   mail: "M3 5h18v14H3z M3 6l9 7 9-7",
   company: "M4 21V5l6-2v18 M10 8h10v13 M14 12h2 M14 16h2 M6 9h1 M6 13h1 M6 17h1 M3 21h18",
+  regular: "M4 7l8-4 8 4v10l-8 4-8-4z M4 7l8 4 8-4 M12 11v10",
   rnd: "M9 3h6 M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3 M7.5 15h9",
   guide: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M9.6 9.2a2.5 2.5 0 1 1 3.4 2.3c-.7.3-1 .9-1 1.6 M12 17h.01",
 };
@@ -33,7 +34,7 @@ export function Icon({ name, className = "h-[18px] w-[18px]" }: { name: string; 
 }
 
 const SECTIONS: [string, [string, string, string][]][] = [
-  ["Planning", [["/", "Dashboard", "dash"], ["/requirements", "Customer requirements", "demand"], ["/requirements/upload", "Upload schedule", "mail"], ["/rnd", "R&D new parts", "rnd"], ["/today", "Today's plan", "today"], ["/plans", "Plans (S&OP)", "plans"], ["/daily", "Daily production", "daily"]]],
+  ["Planning", [["/", "Dashboard", "dash"], ["/requirements", "Customer requirements", "demand"], ["/requirements/upload", "Upload schedule", "mail"], ["/regular", "Regular parts", "regular"], ["/rnd", "R&D new parts", "rnd"], ["/today", "Today's plan", "today"], ["/plans", "Plans (S&OP)", "plans"], ["/daily", "Daily production", "daily"]]],
   ["Masters", [["/customers", "Customers & locations", "people"], ["/masters/companies", "Parts by company", "company"], ["/masters/products", "Products & BOM", "products"], ["/masters/parts", "Child parts", "parts"], ["/masters/lines", "Assembly lines", "lines"]]],
   ["Tools", [["/import", "Import Excel", "import"], ["/guide", "How it works", "guide"]]],
 ];
