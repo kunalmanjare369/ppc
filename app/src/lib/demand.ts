@@ -3,17 +3,17 @@
 // (customers often send partial updates, e.g. "updated schedule for MY26" with 5 parts).
 
 export type Customer = { id: string; name: string; mail_domains: string | null; notes: string | null };
-export type CustLocation = { id: string; customer_id: string; city: string; state: string | null; plant: string | null; ship_to: string | null; address: string | null; gstin: string | null };
+export type CustLocation = { id: string; customer_id: string; city: string; state: string | null; plant: string | null; address: string | null; gstin: string | null };
+/** Dispatch-to company (consignee) of a location, with its own address. Bill to = the customer. */
+export type ShipTo = { id: string; location_id: string; company: string; address: string | null; gstin: string | null };
 export type CustPart = { customer_id: string; customer_part_no: string; product_id: string | null; description: string | null; rnd_sent_on?: string | null };
 export type Schedule = { id: string; customer_id: string; received_on: string; subject: string | null; created_at: string; kind?: "schedule" | "trial" };
-export type ScheduleLine = { schedule_id: string; location_id: string; customer_part_no: string; description: string | null; month: string; qty: number; firm: boolean; cutoff: boolean };
+export type ScheduleLine = { schedule_id: string; location_id: string; customer_part_no: string; description: string | null; month: string; qty: number; firm: boolean; cutoff: boolean; ship_to_id?: string | null };
 
 export type Cell = { qty: number; firm: boolean; cutoff: boolean; prev: number | null };
-export type DemandRow = { location_id: string; customer_id: string; part: string; desc: string; cells: Map<string, Cell>; received_on: string };
+export type DemandRow = { location_id: string; ship_to_id: string | null; customer_id: string; part: string; desc: string; cells: Map<string, Cell>; received_on: string };
 
 export const partKey = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
-/** "Dispatch to" can be several companies, stored as "Lear; IASC; Abhijeet Plastic". */
-export const shipTos = (s: string | null | undefined) => (s ?? "").split(";").map((x) => x.trim()).filter(Boolean);
 export const locationName = (l: Pick<CustLocation, "city" | "plant">) => [l.plant, l.city].filter(Boolean).join(", ");
 
 export function latestDemand(schedules: Schedule[], lines: ScheduleLine[]): DemandRow[] {
@@ -24,9 +24,9 @@ export function latestDemand(schedules: Schedule[], lines: ScheduleLine[]): Dema
   const out = new Map<string, DemandRow>();
   for (const l of sorted) {
     const s = byId.get(l.schedule_id)!.s;
-    const key = l.location_id + "|" + partKey(l.customer_part_no);
+    const key = l.location_id + "|" + (l.ship_to_id ?? "") + "|" + partKey(l.customer_part_no);
     let d = out.get(key);
-    if (!d) out.set(key, (d = { location_id: l.location_id, customer_id: s.customer_id, part: l.customer_part_no, desc: "", cells: new Map(), received_on: s.received_on }));
+    if (!d) out.set(key, (d = { location_id: l.location_id, ship_to_id: l.ship_to_id ?? null, customer_id: s.customer_id, part: l.customer_part_no, desc: "", cells: new Map(), received_on: s.received_on }));
     const old = d.cells.get(l.month);
     d.cells.set(l.month, { qty: l.qty, firm: l.firm, cutoff: l.cutoff, prev: old && old.qty !== l.qty ? old.qty : null });
     d.desc = l.description || d.desc;

@@ -22,6 +22,7 @@ const KEYS = {
   customer_locations: "id",
   customer_parts: "customer_id,customer_part_no",
   schedules: "id",
+  ship_to_parties: "id",
 } as const;
 export type Table = keyof typeof KEYS;
 
@@ -53,6 +54,27 @@ export async function rememberCustomerParts(pairs: { id: string; customer_part_n
     const { error } = await sb.from("products").update({ customer_part_no: p.customer_part_no }).eq("id", p.id);
     if (error) return { ok: false, error: error.message };
   }
+  return { ok: true };
+}
+
+/** A delivery location with its dispatch-to companies (each with its own address). */
+export async function saveLocation(
+  loc: { id: string; customer_id: string; city: string; state: string | null; plant: string | null; address: string | null; gstin: string | null },
+  ships: { id: string; company: string; address: string | null; gstin: string | null }[],
+) {
+  const sb = await createClient();
+  const { error } = await sb.from("customer_locations").upsert(loc);
+  if (error) return { ok: false, error: error.message };
+  const keep = ships.map((s) => s.id);
+  let del = sb.from("ship_to_parties").delete().eq("location_id", loc.id);
+  if (keep.length) del = del.not("id", "in", `(${keep.join(",")})`);
+  const { error: e2 } = await del;
+  if (e2) return { ok: false, error: e2.message };
+  if (ships.length) {
+    const { error: e3 } = await sb.from("ship_to_parties").upsert(ships.map((s) => ({ ...s, location_id: loc.id })));
+    if (e3) return { ok: false, error: e3.message };
+  }
+  revalidatePath("/", "layout");
   return { ok: true };
 }
 

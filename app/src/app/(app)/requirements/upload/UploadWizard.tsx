@@ -6,11 +6,11 @@ import { saveRows } from "@/app/actions";
 import { saveSchedule, readScreenshot } from "../actions";
 import { parseText, parseGrid, mailMeta, matchProduct, ymOf, ymIso, ymLabel, type ReqTable } from "@/lib/mail-schedule";
 import { parseCsv } from "@/lib/stock-file";
-import { latestDemand, locationName, partKey, shipTos } from "@/lib/demand";
+import { latestDemand, locationName, partKey } from "@/lib/demand";
 import type { Product } from "@/lib/engine";
 import type { DemandData } from "@/lib/data";
 import { fmt } from "@/lib/format";
-import { LocationForm, LocationCard, blankLoc, type LocDraft } from "../../customers/CustomersEditor";
+import { LocationForm, LocationCard, ShipCard, blankLoc, storeLocation, type LocDraft } from "../../customers/CustomersEditor";
 
 type Found = { name: string; t: ReqTable };
 type TrialRow = { part: string; desc: string; qty: string; month: string }; // month "YYYY-MM"
@@ -54,6 +54,8 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
   const [received, setReceived] = useState("");
   const [msg, setMsg] = useState("");
   const [kind, setKind] = useState(initialKind);
+  const [shipPick, setShipPick] = useState<Record<string, string>>({}); // plant -> ship_to id, "__self" or "__new"
+  const [newShip, setNewShip] = useState({ company: "", address: "", gstin: "" });
   const [trialRows, setTrialRows] = useState<TrialRow[] | null>(null); // null = taken from the mail
   const trial = kind === "trial";
 
@@ -107,7 +109,13 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
     return m;
   }, [data.schedules, data.lines]);
   const fg = new Map(data.products.map((p) => [p.id, p]));
-  const missingLoc = plants.some((p) => !locFor(p));
+  // dispatch to: one of the location's companies, or the location itself. One company: picked for you.
+  const partiesOf = (locId: string) => data.shipTos.filter((s) => s.location_id === locId);
+  const shipFor = (plant: string): string | undefined => {
+    const ps = partiesOf(locFor(plant));
+    return shipPick[plant] ?? (ps.length === 1 ? ps[0].id : ps.length === 0 ? "__self" : undefined);
+  };
+  const missingLoc = plants.some((p) => !locFor(p) || !shipFor(p) || shipFor(p) === "__new");
   const newParts = rowInfo.filter((x) => x.state === "new").length;
 
   // ---------- reading the input ----------
@@ -179,11 +187,19 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
   const createLocation = (forPlant: string) =>
     start(async () => {
       if (!newLoc) return;
-      const id = crypto.randomUUID();
-      const r = await saveRows("customer_locations", [{ ...newLoc, city: newLoc.city.trim(), id, customer_id: cid }]);
+      const r = await storeLocation(null, cid, newLoc);
       if (!r.ok) return setMsg("Error: " + r.error);
-      setPlantLoc({ ...plantLoc, [forPlant]: id });
+      setPlantLoc({ ...plantLoc, [forPlant]: r.id });
       setNewLoc(null);
+      router.refresh();
+    });
+  const createShip = (forPlant: string) =>
+    start(async () => {
+      const id = crypto.randomUUID();
+      const r = await saveRows("ship_to_parties", [{ id, location_id: locFor(forPlant), company: newShip.company.trim(), address: newShip.address.trim() || null, gstin: newShip.gstin.trim() || null }]);
+      if (!r.ok) return setMsg("Error: " + r.error);
+      setShipPick({ ...shipPick, [forPlant]: id });
+      setNewShip({ company: "", address: "", gstin: "" });
       router.refresh();
     });
   const confirmSave = () =>
@@ -195,9 +211,11 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
           const q = r.qty[j];
           if (q == null) return;
           const location_id = locFor(r.plant);
+          const ship = shipFor(r.plant);
+          const ship_to_id = ship && !ship.startsWith("__") ? ship : null;
           const key = location_id + "|" + r.part + "|" + m;
           const prev = lines.get(key);
-          lines.set(key, { location_id, customer_part_no: r.part, description: r.desc, month: ymIso(m), qty: (prev?.qty ?? 0) + q, firm: j === 0, cutoff: r.cutoff[j] });
+          lines.set(key, { location_id, ship_to_id, customer_part_no: r.part, description: r.desc, month: ymIso(m), qty: (prev?.qty ?? 0) + q, firm: j === 0, cutoff: r.cutoff[j] });
         });
       const seen = new Set<string>();
       const linkRows = rowInfo.filter((x) => !seen.has(x.r.part) && seen.add(x.r.part)).map((x) => ({ customer_part_no: x.r.part, product_id: x.chosen || null, description: x.r.desc }));
@@ -338,7 +356,7 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
       )}
 
       {step1 && step2 && (
-        <Step n={3} title="Delivery location" done={step3}>
+        <Step n={3} title="Delivery location and dispatch to" done={step3}>
           {plants.map((p) => {
             const id = locFor(p);
             const l = locs.find((x) => x.id === id);
@@ -346,15 +364,45 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
               <div key={p} className="grid gap-3 rounded-2xl border border-slate-200 p-3 md:grid-cols-[minmax(0,320px)_1fr]">
                 <div className="space-y-1">
                   {p && <div className="text-xs text-slate-500">Plant in the file: <b className="text-slate-800">{p}</b></div>}
-                  <select className="input w-full" value={newLoc && plantLoc[p] === "__new" ? "__new" : id} onChange={(e) => { setPlantLoc({ ...plantLoc, [p]: e.target.value }); setNewLoc(e.target.value === "__new" ? { ...blankLoc(), plant: p } : null); }}>
+                  <select className="input w-full" value={newLoc && plantLoc[p] === "__new" ? "__new" : id} onChange={(e) => { setPlantLoc({ ...plantLoc, [p]: e.target.value }); setShipPick(Object.fromEntries(Object.entries(shipPick).filter(([k]) => k !== p))); setNewLoc(e.target.value === "__new" ? { ...blankLoc(), plant: p } : null); }}>
                     <option value="">Choose saved location…</option>
                     {locs.map((x) => (
-                      <option key={x.id} value={x.id}>{locationName(x)}{x.ship_to ? ` → ship to ${shipTos(x.ship_to).join(", ")}` : ""}</option>
+                      <option key={x.id} value={x.id}>{locationName(x)}{partiesOf(x.id).length ? ` → ${partiesOf(x.id).map((s) => s.company).join(", ")}` : ""}</option>
                     ))}
                     <option value="__new">+ Add a new location…</option>
                   </select>
                 </div>
                 {l ? <LocationCard l={l} customer={cust?.name} /> : !(newLoc && plantLoc[p] === "__new") && <p className="text-sm text-amber-700">Choose where this is delivered.</p>}
+                {l && (
+                  <div className="grid gap-3 rounded-xl border border-violet-200 bg-violet-50/40 p-3 md:col-span-2 md:grid-cols-[minmax(0,320px)_1fr]">
+                    <label className="space-y-1 text-xs font-semibold uppercase tracking-wide text-violet-800">
+                      Dispatch to
+                      <select className="input w-full text-sm font-normal normal-case tracking-normal" value={shipFor(p) ?? ""} onChange={(e) => setShipPick({ ...shipPick, [p]: e.target.value })}>
+                        {shipFor(p) === undefined && <option value="">Choose company…</option>}
+                        <option value="__self">{cust?.name} itself (plant address)</option>
+                        {partiesOf(l.id).map((s) => <option key={s.id} value={s.id}>{s.company}</option>)}
+                        <option value="__new">+ Add a dispatch company…</option>
+                      </select>
+                    </label>
+                    {shipFor(p) === "__new" ? (
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <input className="input" placeholder="Company name *" value={newShip.company} onChange={(e) => setNewShip({ ...newShip, company: e.target.value })} />
+                        <input className="input" placeholder="GSTIN" value={newShip.gstin} onChange={(e) => setNewShip({ ...newShip, gstin: e.target.value.toUpperCase() })} />
+                        <textarea className="input sm:col-span-2" rows={2} placeholder="Dispatch address" value={newShip.address} onChange={(e) => setNewShip({ ...newShip, address: e.target.value })} />
+                        <button className="btn-primary sm:col-span-2 sm:justify-self-start" disabled={pending || !newShip.company.trim()} onClick={() => createShip(p)}>Save dispatch company</button>
+                      </div>
+                    ) : shipFor(p) === "__self" ? (
+                      <p className="self-center text-sm text-slate-600">Goods go to <b>{cust?.name}</b> at the plant address shown above.</p>
+                    ) : shipFor(p) ? (
+                      <div className="rounded-xl border border-violet-200 bg-white p-3">
+                        <ShipCard s={data.shipTos.find((s) => s.id === shipFor(p))!} />
+                        <div className="mt-1 text-xs text-slate-500">Billed to {cust?.name}</div>
+                      </div>
+                    ) : (
+                      <p className="self-center text-sm text-amber-700">This plant has {partiesOf(l.id).length} dispatch companies: choose where these goods go.</p>
+                    )}
+                  </div>
+                )}
                 {newLoc && plantLoc[p] === "__new" && (
                   <div className="space-y-3 md:col-span-2">
                     <LocationForm value={newLoc} onChange={setNewLoc} />

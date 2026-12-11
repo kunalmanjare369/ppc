@@ -1,101 +1,140 @@
 "use client";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { saveRows, deleteRows } from "@/app/actions";
+import { saveRows, deleteRows, saveLocation } from "@/app/actions";
 import { INDIA_CITIES, stateOf } from "@/lib/india";
-import { locationName, shipTos, type CustLocation, type Customer } from "@/lib/demand";
+import { locationName, type CustLocation, type Customer, type ShipTo } from "@/lib/demand";
 import type { DemandData } from "@/lib/data";
 
-export type LocDraft = Omit<CustLocation, "id" | "customer_id">;
-export const blankLoc = (): LocDraft => ({ city: "", state: null, plant: "", ship_to: "", address: "", gstin: "" });
+export type ShipDraft = { id: string; company: string; address: string; gstin: string };
+export type LocDraft = Omit<CustLocation, "id" | "customer_id"> & { ships: ShipDraft[] };
+export const blankLoc = (): LocDraft => ({ city: "", state: null, plant: "", address: "", gstin: "", ships: [] });
+export const locDraftOf = (l: CustLocation, all: ShipTo[]): LocDraft => ({
+  city: l.city, state: l.state, plant: l.plant, address: l.address, gstin: l.gstin,
+  ships: all.filter((s) => s.location_id === l.id).map((s) => ({ id: s.id, company: s.company, address: s.address ?? "", gstin: s.gstin ?? "" })),
+});
+/** Saves the location and its dispatch-to companies; returns the location id. */
+export async function storeLocation(id: string | null, customer_id: string, v: LocDraft) {
+  const lid = id ?? crypto.randomUUID();
+  const { ships, ...loc } = v;
+  const r = await saveLocation({ ...loc, city: loc.city.trim(), id: lid, customer_id }, ships.map((s) => ({ id: s.id, company: s.company.trim(), address: s.address.trim() || null, gstin: s.gstin.trim() || null })));
+  return { ...r, id: lid };
+}
 
-/** City (searchable across India), sub-location, dispatch-to company, address. */
+/** City (searchable across India), sub-location, address, then the dispatch-to companies. */
 export function LocationForm({ value, onChange }: { value: LocDraft; onChange: (v: LocDraft) => void }) {
   const set = (k: keyof LocDraft, v: string) => onChange({ ...value, [k]: v, ...(k === "city" ? { state: stateOf(v) ?? value.state } : {}) });
   return (
-    <div className="grid gap-3 sm:grid-cols-2">
-      <label className="space-y-1 text-xs font-medium text-slate-600">
-        City / location *
-        <input className="input w-full" list="india-cities" placeholder="Search: Pune, Chennai, Sanand…" value={value.city} onChange={(e) => set("city", e.target.value)} />
-        <datalist id="india-cities">
-          {INDIA_CITIES.map((c) => (
-            <option key={c.city} value={c.city}>{c.state}</option>
-          ))}
-        </datalist>
-      </label>
-      <label className="space-y-1 text-xs font-medium text-slate-600">
-        State
-        <input className="input w-full" value={value.state ?? ""} onChange={(e) => set("state", e.target.value)} />
-      </label>
-      <label className="space-y-1 text-xs font-medium text-slate-600">
-        Plant / sub-location
-        <input className="input w-full" placeholder="Chakan Plant 2, Bhiwadi WH…" value={value.plant ?? ""} onChange={(e) => set("plant", e.target.value)} />
-      </label>
-      <div className="space-y-1 text-xs font-medium text-slate-600">
-        Dispatch to (companies), if not the customer
-        <ShipToInput value={value.ship_to} onChange={(v) => set("ship_to", v)} />
+    <div className="space-y-4">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="space-y-1 text-xs font-medium text-slate-600">
+          City / location *
+          <input className="input w-full" list="india-cities" placeholder="Search: Pune, Chennai, Sanand…" value={value.city} onChange={(e) => set("city", e.target.value)} />
+          <datalist id="india-cities">
+            {INDIA_CITIES.map((c) => (
+              <option key={c.city} value={c.city}>{c.state}</option>
+            ))}
+          </datalist>
+        </label>
+        <label className="space-y-1 text-xs font-medium text-slate-600">
+          State
+          <input className="input w-full" value={value.state ?? ""} onChange={(e) => set("state", e.target.value)} />
+        </label>
+        <label className="space-y-1 text-xs font-medium text-slate-600">
+          Plant / sub-location
+          <input className="input w-full" placeholder="Chakan Plant 2, Bhiwadi WH…" value={value.plant ?? ""} onChange={(e) => set("plant", e.target.value)} />
+        </label>
+        <label className="space-y-1 text-xs font-medium text-slate-600">
+          GSTIN
+          <input className="input w-full" value={value.gstin ?? ""} onChange={(e) => set("gstin", e.target.value.toUpperCase())} />
+        </label>
+        <label className="space-y-1 text-xs font-medium text-slate-600 sm:col-span-2">
+          Plant delivery address
+          <textarea className="input w-full" rows={2} value={value.address ?? ""} onChange={(e) => set("address", e.target.value)} />
+        </label>
       </div>
-      <label className="space-y-1 text-xs font-medium text-slate-600 sm:col-span-2">
-        Full delivery address
-        <textarea className="input w-full" rows={2} value={value.address ?? ""} onChange={(e) => set("address", e.target.value)} />
-      </label>
-      <label className="space-y-1 text-xs font-medium text-slate-600">
-        GSTIN
-        <input className="input w-full" value={value.gstin ?? ""} onChange={(e) => set("gstin", e.target.value.toUpperCase())} />
-      </label>
+      <ShipToEditor ships={value.ships} onChange={(ships) => onChange({ ...value, ships })} />
     </div>
   );
 }
 
-/** Add dispatch-to companies one by one; each shows as a tag with ×. */
-function ShipToInput({ value, onChange }: { value: string | null; onChange: (v: string) => void }) {
-  const [draft, setDraft] = useState("");
-  const list = shipTos(value);
-  const add = () => {
-    const name = draft.trim();
-    if (name && !list.some((x) => x.toLowerCase() === name.toLowerCase())) onChange([...list, name].join("; "));
-    setDraft("");
+/** Dispatch-to companies, added one by one, each with its own address and GSTIN. */
+function ShipToEditor({ ships, onChange }: { ships: ShipDraft[]; onChange: (s: ShipDraft[]) => void }) {
+  const blank = (): ShipDraft => ({ id: crypto.randomUUID(), company: "", address: "", gstin: "" });
+  const [d, setD] = useState<ShipDraft>(blank);
+  const editing = ships.some((s) => s.id === d.id);
+  const put = () => {
+    if (!d.company.trim()) return;
+    onChange(editing ? ships.map((s) => (s.id === d.id ? d : s)) : [...ships, d]);
+    setD(blank());
   };
   return (
-    <div className="space-y-2">
-      {list.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {list.map((x, i) => (
-            <span key={x} className="inline-flex items-center gap-1 rounded-full bg-violet-50 py-1 pl-3 pr-1 text-xs font-medium text-violet-800 ring-1 ring-violet-200">
-              <span className="text-violet-400">{i + 1}.</span> {x}
-              <button type="button" className="grid h-5 w-5 place-items-center rounded-full text-violet-500 hover:bg-violet-200 hover:text-violet-900" title={`Remove ${x}`} onClick={() => onChange(list.filter((y) => y !== x).join("; "))}>×</button>
-            </span>
+    <div className="space-y-3 rounded-2xl border border-violet-200 bg-violet-50/40 p-3">
+      <div>
+        <div className="text-sm font-semibold text-violet-950">Dispatch to (companies), if not the customer</div>
+        <div className="text-xs text-violet-800/70">E.g. Mahindra pays, goods go to Lear. Add each company with its own address.</div>
+      </div>
+      {ships.length > 0 && (
+        <div className="grid gap-2 md:grid-cols-2">
+          {ships.map((s, i) => (
+            <div key={s.id} className={`flex justify-between gap-2 rounded-xl border bg-white p-3 ${s.id === d.id ? "border-violet-400 ring-2 ring-violet-200" : "border-violet-200"}`}>
+              <ShipCard s={s} n={i + 1} />
+              <div className="flex shrink-0 flex-col gap-1">
+                <button type="button" className="text-xs text-violet-700 hover:underline" onClick={() => setD(s)}>Edit</button>
+                <button type="button" className="text-xs text-red-600 hover:underline" onClick={() => { onChange(ships.filter((x) => x.id !== s.id)); if (s.id === d.id) setD(blank()); }}>Remove</button>
+              </div>
+            </div>
           ))}
         </div>
       )}
-      <div className="flex gap-2">
-        <input
-          className="input min-w-0 flex-1"
-          placeholder={list.length ? "Add another company…" : "e.g. Lear Seating — Mahindra pays, we ship to Lear"}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value.replace(/;/g, ","))}
-          onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), add())}
-          onBlur={add}
-        />
-        <button type="button" className="btn shrink-0" disabled={!draft.trim()} onClick={add}>+ Add</button>
+      {/* leaving the box (e.g. pressing Save location) keeps a typed company even without "+ Add" */}
+      <div className="grid gap-2 rounded-xl border border-dashed border-violet-300 bg-white p-3 sm:grid-cols-2" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && put()}>
+        <label className="space-y-1 text-xs font-medium text-slate-600">
+          Company name *
+          <input className="input w-full" placeholder="e.g. Lear Automotive" value={d.company} onChange={(e) => setD({ ...d, company: e.target.value })} />
+        </label>
+        <label className="space-y-1 text-xs font-medium text-slate-600">
+          GSTIN
+          <input className="input w-full" value={d.gstin} onChange={(e) => setD({ ...d, gstin: e.target.value.toUpperCase() })} />
+        </label>
+        <label className="space-y-1 text-xs font-medium text-slate-600 sm:col-span-2">
+          Dispatch address
+          <textarea className="input w-full" rows={2} placeholder="Full address where the goods go" value={d.address} onChange={(e) => setD({ ...d, address: e.target.value })} />
+        </label>
+        <div className="flex gap-2 sm:col-span-2">
+          <button type="button" className="btn border-violet-300 text-violet-800" disabled={!d.company.trim()} onClick={put}>{editing ? "Update company" : ships.length ? "+ Add another company" : "+ Add company"}</button>
+          {editing && <button type="button" className="btn" onClick={() => setD(blank())}>Cancel edit</button>}
+        </div>
       </div>
     </div>
   );
 }
 
-export function LocationCard({ l, customer }: { l: CustLocation; customer?: string }) {
+export function ShipCard({ s, n }: { s: Pick<ShipDraft, "company" | "address" | "gstin"> | ShipTo; n?: number }) {
   return (
-    <div className="text-sm">
-      <div className="font-semibold text-slate-900">{locationName(l)}</div>
-      <div className="text-xs text-slate-500">{[l.state, l.gstin && "GSTIN " + l.gstin].filter(Boolean).join(" · ")}</div>
-      {shipTos(l.ship_to).length > 0 && (
-        <div className="mt-1 flex flex-wrap items-center gap-1 text-xs">
-          <span className="text-slate-500">Ship to</span>
-          {shipTos(l.ship_to).map((x) => <span key={x} className="chip bg-violet-50 text-violet-700">{x}</span>)}
-          {customer && <span className="text-slate-500">· billed to {customer}</span>}
+    <div className="min-w-0 text-sm">
+      <div className="font-semibold text-violet-900">{n != null && <span className="mr-1 text-violet-400">{n}.</span>}{s.company}</div>
+      {s.gstin && <div className="text-xs text-slate-500">GSTIN {s.gstin}</div>}
+      {s.address ? <div className="mt-0.5 whitespace-pre-line text-xs text-slate-600">{s.address}</div> : <div className="mt-0.5 text-xs text-amber-700">No address yet</div>}
+    </div>
+  );
+}
+
+export function LocationCard({ l, customer, ships = [] }: { l: CustLocation; customer?: string; ships?: ShipTo[] }) {
+  const mine = ships.filter((s) => s.location_id === l.id);
+  return (
+    <div className="space-y-2 text-sm">
+      <div>
+        <div className="font-semibold text-slate-900">{locationName(l)}</div>
+        <div className="text-xs text-slate-500">{[l.state, l.gstin && "GSTIN " + l.gstin, customer && "billed to " + customer].filter(Boolean).join(" · ")}</div>
+        {l.address && <div className="mt-1 whitespace-pre-line text-xs text-slate-600">{l.address}</div>}
+      </div>
+      {mine.length > 0 && (
+        <div className="space-y-1.5 border-t border-slate-100 pt-2">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-violet-700">Dispatch to</div>
+          {mine.map((s, i) => <ShipCard key={s.id} s={s} n={i + 1} />)}
         </div>
       )}
-      {l.address && <div className="mt-1 whitespace-pre-line text-xs text-slate-600">{l.address}</div>}
     </div>
   );
 }
@@ -194,7 +233,7 @@ export function CustomersEditor({ data, initial }: { data: DemandData; initial?:
                   <button
                     className="btn-primary"
                     disabled={pending || !loc.v.city.trim()}
-                    onClick={() => run(() => saveRows("customer_locations", [{ ...loc.v, city: loc.v.city.trim(), id: loc.id ?? crypto.randomUUID(), customer_id: c.id }]), () => setLoc(null))}
+                    onClick={() => run(() => storeLocation(loc.id, c.id, loc.v), () => setLoc(null))}
                   >
                     Save location
                   </button>
@@ -205,9 +244,9 @@ export function CustomersEditor({ data, initial }: { data: DemandData; initial?:
             <div className="grid gap-3 md:grid-cols-2">
               {locs.map((l) => (
                 <div key={l.id} className="flex justify-between gap-3 rounded-2xl border border-slate-200 p-3">
-                  <LocationCard l={l} customer={c.name} />
+                  <LocationCard l={l} customer={c.name} ships={data.shipTos} />
                   <div className="flex shrink-0 flex-col gap-1">
-                    <button className="btn px-2 py-1 text-xs" onClick={() => setLoc({ id: l.id, v: { city: l.city, state: l.state, plant: l.plant, ship_to: l.ship_to, address: l.address, gstin: l.gstin } })}>Edit</button>
+                    <button className="btn px-2 py-1 text-xs" onClick={() => setLoc({ id: l.id, v: locDraftOf(l, data.shipTos) })}>Edit</button>
                     <button className="btn-danger px-2 py-1 text-xs" onClick={() => confirm(`Delete ${locationName(l)} and its requirements?`) && run(() => deleteRows("customer_locations", [{ id: l.id }]))}>Delete</button>
                   </div>
                 </div>
