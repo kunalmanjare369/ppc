@@ -49,8 +49,8 @@ function Delta({ a, b, hero }: { a: number; b: number | undefined; hero?: boolea
 
 /** Grouped bars: customer sales plan vs our production plan, 6 months. */
 function SalesProdChart({ months, sales, prod }: { months: string[]; sales: number[]; prod: number[] }) {
-  const raw = Math.max(1, ...sales, ...prod);
-  const step = 10 ** Math.floor(Math.log10(raw / 4));
+  const raw = Math.max(4, ...sales, ...prod); // ≥ 4 keeps an empty plan's axis at whole numbers
+  const step = 10 ** Math.max(0, Math.floor(Math.log10(raw / 4)));
   const top = Math.ceil(raw / 4 / step) * step * 4;
   const ticks = [4, 3, 2, 1, 0].map((k) => (top * k) / 4);
   const series: [string, string, number[]][] = [["Sales plan", "bg-series-1", sales], ["Production plan", "bg-series-2", prod]];
