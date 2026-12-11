@@ -94,7 +94,9 @@ export async function readScreenshot(form: FormData) {
   });
   // Gemini answers 503 when busy: try again once, then the lite model
   let res!: Response;
-  for (const model of ["gemini-flash-latest", "gemini-flash-latest", "gemini-flash-lite-latest"]) {
+  // a PO is one small page: the lite model reads it in ~1-2 s (flash takes 10-50 s), flash only when lite is busy
+  const models = mode === "po" ? ["gemini-flash-lite-latest", "gemini-flash-lite-latest", "gemini-flash-latest"] : ["gemini-flash-latest", "gemini-flash-latest", "gemini-flash-lite-latest"];
+  for (const model of models) {
     res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key }, body });
     if (res.status !== 503 && res.status !== 429) break;
   }

@@ -73,6 +73,7 @@ export function PoBox({ customerId, custPartNo, pos, hasAi, stage }: { customerI
 
   const k = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
   const lbl = "space-y-1 text-[11px] font-medium text-slate-600";
+  const bad = !!d?.readNo && k(d.readNo) !== k(custPartNo);
   return (
     <div className="space-y-2 text-xs">
       {cur ? (
@@ -90,7 +91,7 @@ export function PoBox({ customerId, custPartNo, pos, hasAi, stage }: { customerI
       {!d && (
         <div className="flex flex-wrap items-center gap-2">
           <label className={"btn cursor-pointer px-2.5 py-1 text-xs " + (busy ? "opacity-60" : "")}>
-            {busy ? "Reading PO… (10-30 s)" : cur ? "⟳ Update PO (PDF)" : "+ Add PO (PDF)"}
+            {busy ? "Reading PO…" : cur ? "⟳ Update PO (PDF)" : "+ Add PO (PDF)"}
             <input type="file" className="hidden" accept="application/pdf,.pdf" disabled={busy} onChange={(ev) => { onFile(ev.target.files?.[0]); ev.target.value = ""; }} />
           </label>
           {pos.length > 0 && <button type="button" className="text-slate-500 hover:underline" onClick={() => setAll(!all)}>{all ? "Hide" : "All POs"} ({pos.length})</button>}
@@ -98,7 +99,7 @@ export function PoBox({ customerId, custPartNo, pos, hasAi, stage }: { customerI
       )}
 
       {d && (
-        <div className="space-y-2 rounded-xl border border-sky-200 bg-sky-50/50 p-3">
+        <div className={"space-y-2 rounded-xl border-2 p-3 " + (bad ? "border-rose-500 bg-rose-50" : "border-sky-200 bg-sky-50/50")}>
           <div className="font-semibold text-slate-800">New PO from <span className="font-normal text-slate-500">{d.file.name}</span></div>
           {d.lines.length > 1 && (
             <label className={lbl + " block"}>
@@ -111,7 +112,7 @@ export function PoBox({ customerId, custPartNo, pos, hasAi, stage }: { customerI
           )}
           {d.readNo && (k(d.readNo) === k(custPartNo)
             ? <div className="text-emerald-700">✓ PO part no. {d.readNo} matches</div>
-            : <div className="text-amber-800">⚠ PO says part no. <b className="font-mono">{d.readNo}</b>, ours is <b className="font-mono">{custPartNo}</b>. Check it is the same part.</div>)}
+            : <div className="rounded-lg bg-rose-600 px-2 py-1.5 font-semibold text-white">✕ Part no. does not match: PO says <span className="font-mono">{d.readNo}</span>, customer part no. is <span className="font-mono">{custPartNo}</span>. Check it is the same part.</div>)}
           <div className="grid gap-2 sm:grid-cols-4">
             <label className={lbl}>PO no. *<input className="input w-full py-1 font-mono text-xs" value={d.po_no} onChange={(e) => setD({ ...d, po_no: e.target.value })} /></label>
             <label className={lbl}>PO date<input type="date" className="input w-full py-1 text-xs" value={d.po_date} onChange={(e) => setD({ ...d, po_date: e.target.value })} /></label>
