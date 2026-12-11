@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState, useTransition } from "react";
+import { Fragment, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { saveRows } from "@/app/actions";
@@ -26,13 +26,20 @@ export function RndView({ data, fgs, partCodes, hasAi }: { data: DemandData; fgs
   const [msg, setMsg] = useState("");
   const [e, setE] = useState<(Ebom & { file: string }) | null>(null);
   const [form, setForm] = useState({ code: "", name: "", customer_id: "", customerPartNo: "" });
+  const [cf, setCf] = useState(""); // customer filter
 
   const custName = new Map(data.customers.map((c) => [c.id, c.name]));
   const fgById = new Map(fgs.map((f) => [f.id, f]));
   const haveCode = useMemo(() => new Set(partCodes.map((c) => c.toUpperCase())), [partCodes]);
-  const waiting = data.links.filter((l) => l.rnd_sent_on && !l.product_id).sort((a, b) => a.rnd_sent_on!.localeCompare(b.rnd_sent_on!));
-  const done = fgs.filter((f) => f.ebom_ref);
   const linksOf = (id: string) => data.links.filter((l) => l.product_id === id);
+  const byCust = (a: string, b: string) => (custName.get(a) ?? "~").localeCompare(custName.get(b) ?? "~");
+  const allWaiting = data.links.filter((l) => l.rnd_sent_on && !l.product_id);
+  const allDone = fgs.filter((f) => f.ebom_ref);
+  const doneCust = (f: Fg) => linksOf(f.id)[0]?.customer_id ?? data.customers.find((c) => norm(c.name) === norm(f.customer ?? ""))?.id ?? "";
+  // customer-wise: grouped by customer, oldest sent first inside each
+  const waiting = allWaiting.filter((l) => !cf || l.customer_id === cf).sort((a, b) => byCust(a.customer_id, b.customer_id) || a.rnd_sent_on!.localeCompare(b.rnd_sent_on!));
+  const done = allDone.filter((f) => !cf || doneCust(f) === cf).sort((a, b) => byCust(doneCust(a), doneCust(b)) || a.code.localeCompare(b.code));
+  const count = (id: string) => allWaiting.filter((l) => l.customer_id === id).length + allDone.filter((f) => doneCust(f) === id).length;
 
   const bom = e && bomLines(e);
   const link = e && data.links.find((l) => partKey(l.customer_part_no) === partKey(form.customerPartNo) && (!form.customer_id || l.customer_id === form.customer_id));
@@ -106,6 +113,17 @@ export function RndView({ data, fgs, partCodes, hasAi }: { data: DemandData; fgs
 
   return (
     <div className="space-y-4">
+      <div className="card flex flex-wrap items-end gap-3 p-4">
+        <label className="space-y-1 text-xs font-medium text-slate-600">
+          Customer
+          <select className="input block min-w-64" value={cf} onChange={(x) => setCf(x.target.value)}>
+            <option value="">All customers ({allWaiting.length + allDone.length})</option>
+            {data.customers.filter((c) => count(c.id)).map((c) => <option key={c.id} value={c.id}>{c.name} ({count(c.id)})</option>)}
+          </select>
+        </label>
+        {cf && <button className="btn" onClick={() => setCf("")}>Show all</button>}
+        <p className="pb-2 text-xs text-slate-500">Lists below are sorted customer-wise.</p>
+      </div>
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="card p-4"><div className="text-xs font-medium text-slate-500">With R&amp;D (waiting)</div><div className={`mt-1 text-2xl font-bold ${waiting.length ? "text-sky-700" : "text-slate-900"}`}>{waiting.length}</div></div>
         <div className="card p-4"><div className="text-xs font-medium text-slate-500">In development (RFG)</div><div className="mt-1 text-2xl font-bold text-amber-700">{done.filter((f) => fgStage(f.code) === "Development").length}</div></div>
@@ -117,10 +135,10 @@ export function RndView({ data, fgs, partCodes, hasAi }: { data: DemandData; fgs
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="font-semibold text-slate-900">Upload EBOM from R&amp;D</h2>
-            <p className="text-xs text-slate-500">One file per part. Excel is read directly; PDF is read by AI.</p>
+            <p className="text-xs text-slate-500">The Excel R&amp;D mails you (.xlsx), one file per part. PDF also works (read by AI).</p>
           </div>
           <label className="btn-primary cursor-pointer">
-            {busy || "Choose EBOM file"}
+            {busy || "⬆ Upload EBOM (Excel / PDF)"}
             <input type="file" className="hidden" accept=".xlsx,.xlsm,.pdf,image/*" disabled={!!busy} onChange={(ev) => { onFile(ev.target.files?.[0]); ev.target.value = ""; }} />
           </label>
         </div>
@@ -206,14 +224,17 @@ export function RndView({ data, fgs, partCodes, hasAi }: { data: DemandData; fgs
         </div>
         {waiting.length ? (
           <div className="divide-y divide-slate-100">
-            {waiting.map((l) => (
-              <div key={l.customer_id + l.customer_part_no} className="flex flex-wrap items-center gap-3 px-5 py-3 text-sm">
+            {waiting.map((l, i) => (
+              <div key={l.customer_id + l.customer_part_no}>
+              {(i === 0 || waiting[i - 1].customer_id !== l.customer_id) && <div className="bg-slate-50 px-5 py-1.5 text-xs font-semibold uppercase tracking-wide text-slate-600">{custName.get(l.customer_id)} · {waiting.filter((x) => x.customer_id === l.customer_id).length}</div>}
+              <div className="flex flex-wrap items-center gap-3 px-5 py-3 text-sm">
                 <span className="rounded-lg bg-sky-50 px-2 py-1 font-mono text-xs font-semibold text-sky-800 ring-1 ring-sky-200">{l.customer_part_no}</span>
                 <div className="min-w-0 flex-1">
                   <div className="font-medium text-slate-900">{l.description || "—"}</div>
                   <div className="text-xs text-slate-500">{custName.get(l.customer_id)} · sent {l.rnd_sent_on} · {days(l.rnd_sent_on!)} days waiting</div>
                 </div>
                 <button className="text-xs text-slate-400 hover:text-rose-600 hover:underline" onClick={() => unsend(l.customer_id, l.customer_part_no)}>Remove from R&amp;D list</button>
+              </div>
               </div>
             ))}
           </div>
@@ -235,8 +256,12 @@ export function RndView({ data, fgs, partCodes, hasAi }: { data: DemandData; fgs
                 <tr><th className="px-5 py-2">Customer part no.</th><th className="px-3 py-2">Our FG</th><th className="px-3 py-2">Dev. / Prod. no.</th><th className="px-3 py-2 text-right">BOM</th><th className="px-3 py-2">EBOM</th></tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {done.map((f) => (
-                  <tr key={f.id}>
+                {done.map((f, i) => (
+                  <Fragment key={f.id}>
+                  {(i === 0 || doneCust(done[i - 1]) !== doneCust(f)) && (
+                    <tr><td colSpan={5} className="bg-slate-50 px-5 py-1.5 text-xs font-semibold uppercase tracking-wide text-slate-600">{custName.get(doneCust(f)) ?? f.customer ?? "No customer"} · {done.filter((x) => doneCust(x) === doneCust(f)).length}</td></tr>
+                  )}
+                  <tr>
                     <td className="px-5 py-2">
                       {(linksOf(f.id).length ? linksOf(f.id) : [{ customer_id: "", customer_part_no: f.customer_part_no ?? "—" }]).map((l) => (
                         <div key={l.customer_id + l.customer_part_no}><span className="font-mono text-xs">{l.customer_part_no}</span> <span className="text-xs text-slate-500">{custName.get(l.customer_id) ?? f.customer}</span></div>
@@ -247,6 +272,7 @@ export function RndView({ data, fgs, partCodes, hasAi }: { data: DemandData; fgs
                     <td className="px-3 py-2 text-right tabular-nums">{f.bom} parts</td>
                     <td className="px-3 py-2 text-xs text-slate-500">{f.ebom_ref}</td>
                   </tr>
+                  </Fragment>
                 ))}
               </tbody>
             </table>
