@@ -45,6 +45,26 @@ export function TodayPlanner({ date, planId, fgs, bom, parts, lines, saved, prev
     blockers.set(f.limiting.partId, b);
   });
 
+  // clear-to-build per line: material only (crew and capacity are section 2)
+  const ctb = lines
+    .map((l) => {
+      const mine = res.fgs.filter((f) => f.lineId === l.id && f.target > 0);
+      const shortBy = new Map<string, { need: number; have: number }>();
+      mine.forEach((f) => {
+        if (!f.limiting) return;
+        const s = shortBy.get(f.limiting.partId) ?? { need: 0, have: f.limiting.have };
+        s.need += f.limiting.need;
+        shortBy.set(f.limiting.partId, s);
+      });
+      return {
+        line: l,
+        target: mine.reduce((s, f) => s + f.target, 0),
+        can: mine.reduce((s, f) => s + Math.min(f.target, f.materialAllows), 0),
+        parts: [...shortBy].map(([id, s]) => ({ part: partBy.get(id), short: Math.max(0, s.need - s.have) })).filter((x) => x.short > 0),
+      };
+    })
+    .filter((x) => x.target > 0);
+
   // crew: per shift
   const running = res.lines.filter((l) => l.shifts > 0);
   const assigned = running.reduce((s, l) => s + l.men, 0);
@@ -162,6 +182,19 @@ export function TodayPlanner({ date, planId, fgs, bom, parts, lines, saved, prev
               })}
             </tbody>
           </table>
+        )}
+        {ctb.length > 0 && (
+          <div className="space-y-1 text-sm">
+            <b>Clear to build, by line:</b>
+            {ctb.map((c) => (
+              <div key={c.line.id} className={c.can < c.target ? "text-red-800" : "text-emerald-700"}>
+                {c.can >= c.target ? "✓" : "✗"} <b>{c.line.name}</b>: can build {fmt(c.can)} of {fmt(c.target)}
+                {c.parts.map((p, i) => (
+                  <span key={i}>; short <b>{p.part?.code}</b> by {fmt(p.short)} pcs, from {p.part?.supplier ?? "no supplier set"}</span>
+                ))}
+              </div>
+            ))}
+          </div>
         )}
         {blockers.size > 0 ? (
           <div className="rounded-md bg-red-50 p-3 text-sm text-red-800">
