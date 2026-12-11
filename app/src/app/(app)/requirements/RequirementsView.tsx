@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { deleteRows, saveRows } from "@/app/actions";
 import { applyToPlan } from "./actions";
-import { latestDemand, locationName, partKey } from "@/lib/demand";
+import { latestDemand, locationName, partKey, shipTos } from "@/lib/demand";
 import { ymOf, ymIso, ymLabel } from "@/lib/mail-schedule";
 import type { DemandData } from "@/lib/data";
 import { fmt } from "@/lib/format";
@@ -255,7 +255,7 @@ export function RequirementsView({ data, plans }: { data: DemandData; plans: Pla
                         <span className="text-slate-400"> › </span>
                         <span className="font-medium text-brand-800">{l ? locationName(l) : "?"}</span>
                         {l?.state && <span className="text-xs text-slate-500"> · {l.state}</span>}
-                        {l?.ship_to && <span className="chip ml-2 bg-violet-50 text-violet-700">ship to {l.ship_to}</span>}
+                        {shipTos(l?.ship_to).map((x) => <span key={x} className="chip ml-1.5 bg-violet-50 text-violet-700">ship to {x}</span>)}
                         <span className="ml-2 text-xs text-slate-400">last mail {list.map((d) => d.received_on).sort().pop()}</span>
                       </td>
                     </tr>

@@ -3,7 +3,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { saveRows, deleteRows } from "@/app/actions";
 import { INDIA_CITIES, stateOf } from "@/lib/india";
-import { locationName, type CustLocation, type Customer } from "@/lib/demand";
+import { locationName, shipTos, type CustLocation, type Customer } from "@/lib/demand";
 import type { DemandData } from "@/lib/data";
 
 export type LocDraft = Omit<CustLocation, "id" | "customer_id">;
@@ -31,10 +31,10 @@ export function LocationForm({ value, onChange }: { value: LocDraft; onChange: (
         Plant / sub-location
         <input className="input w-full" placeholder="Chakan Plant 2, Bhiwadi WH…" value={value.plant ?? ""} onChange={(e) => set("plant", e.target.value)} />
       </label>
-      <label className="space-y-1 text-xs font-medium text-slate-600">
-        Dispatch to (company), if not the customer
-        <input className="input w-full" placeholder="e.g. Lear Seating — Mahindra pays, we ship to Lear" value={value.ship_to ?? ""} onChange={(e) => set("ship_to", e.target.value)} />
-      </label>
+      <div className="space-y-1 text-xs font-medium text-slate-600">
+        Dispatch to (companies), if not the customer
+        <ShipToInput value={value.ship_to} onChange={(v) => set("ship_to", v)} />
+      </div>
       <label className="space-y-1 text-xs font-medium text-slate-600 sm:col-span-2">
         Full delivery address
         <textarea className="input w-full" rows={2} value={value.address ?? ""} onChange={(e) => set("address", e.target.value)} />
@@ -47,15 +47,52 @@ export function LocationForm({ value, onChange }: { value: LocDraft; onChange: (
   );
 }
 
+/** Add dispatch-to companies one by one; each shows as a tag with ×. */
+function ShipToInput({ value, onChange }: { value: string | null; onChange: (v: string) => void }) {
+  const [draft, setDraft] = useState("");
+  const list = shipTos(value);
+  const add = () => {
+    const name = draft.trim();
+    if (name && !list.some((x) => x.toLowerCase() === name.toLowerCase())) onChange([...list, name].join("; "));
+    setDraft("");
+  };
+  return (
+    <div className="space-y-2">
+      {list.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {list.map((x, i) => (
+            <span key={x} className="inline-flex items-center gap-1 rounded-full bg-violet-50 py-1 pl-3 pr-1 text-xs font-medium text-violet-800 ring-1 ring-violet-200">
+              <span className="text-violet-400">{i + 1}.</span> {x}
+              <button type="button" className="grid h-5 w-5 place-items-center rounded-full text-violet-500 hover:bg-violet-200 hover:text-violet-900" title={`Remove ${x}`} onClick={() => onChange(list.filter((y) => y !== x).join("; "))}>×</button>
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="flex gap-2">
+        <input
+          className="input min-w-0 flex-1"
+          placeholder={list.length ? "Add another company…" : "e.g. Lear Seating — Mahindra pays, we ship to Lear"}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value.replace(/;/g, ","))}
+          onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), add())}
+          onBlur={add}
+        />
+        <button type="button" className="btn shrink-0" disabled={!draft.trim()} onClick={add}>+ Add</button>
+      </div>
+    </div>
+  );
+}
+
 export function LocationCard({ l, customer }: { l: CustLocation; customer?: string }) {
   return (
     <div className="text-sm">
       <div className="font-semibold text-slate-900">{locationName(l)}</div>
       <div className="text-xs text-slate-500">{[l.state, l.gstin && "GSTIN " + l.gstin].filter(Boolean).join(" · ")}</div>
-      {l.ship_to && (
-        <div className="mt-1 text-xs">
-          <span className="chip bg-violet-50 text-violet-700">Ship to {l.ship_to}</span>
-          {customer && <span className="ml-1 text-slate-500">· billed to {customer}</span>}
+      {shipTos(l.ship_to).length > 0 && (
+        <div className="mt-1 flex flex-wrap items-center gap-1 text-xs">
+          <span className="text-slate-500">Ship to</span>
+          {shipTos(l.ship_to).map((x) => <span key={x} className="chip bg-violet-50 text-violet-700">{x}</span>)}
+          {customer && <span className="text-slate-500">· billed to {customer}</span>}
         </div>
       )}
       {l.address && <div className="mt-1 whitespace-pre-line text-xs text-slate-600">{l.address}</div>}

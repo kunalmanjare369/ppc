@@ -6,7 +6,7 @@ import { saveRows } from "@/app/actions";
 import { saveSchedule, readScreenshot } from "../actions";
 import { parseText, parseGrid, mailMeta, matchProduct, ymOf, ymIso, ymLabel, type ReqTable } from "@/lib/mail-schedule";
 import { parseCsv } from "@/lib/stock-file";
-import { latestDemand, locationName, partKey } from "@/lib/demand";
+import { latestDemand, locationName, partKey, shipTos } from "@/lib/demand";
 import type { Product } from "@/lib/engine";
 import type { DemandData } from "@/lib/data";
 import { fmt } from "@/lib/format";
@@ -349,7 +349,7 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
                   <select className="input w-full" value={newLoc && plantLoc[p] === "__new" ? "__new" : id} onChange={(e) => { setPlantLoc({ ...plantLoc, [p]: e.target.value }); setNewLoc(e.target.value === "__new" ? { ...blankLoc(), plant: p } : null); }}>
                     <option value="">Choose saved location…</option>
                     {locs.map((x) => (
-                      <option key={x.id} value={x.id}>{locationName(x)}{x.ship_to ? ` → ship to ${x.ship_to}` : ""}</option>
+                      <option key={x.id} value={x.id}>{locationName(x)}{x.ship_to ? ` → ship to ${shipTos(x.ship_to).join(", ")}` : ""}</option>
                     ))}
                     <option value="__new">+ Add a new location…</option>
                   </select>

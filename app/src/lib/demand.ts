@@ -12,6 +12,8 @@ export type Cell = { qty: number; firm: boolean; cutoff: boolean; prev: number |
 export type DemandRow = { location_id: string; customer_id: string; part: string; desc: string; cells: Map<string, Cell>; received_on: string };
 
 export const partKey = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
+/** "Dispatch to" can be several companies, stored as "Lear; IASC; Abhijeet Plastic". */
+export const shipTos = (s: string | null | undefined) => (s ?? "").split(";").map((x) => x.trim()).filter(Boolean);
 export const locationName = (l: Pick<CustLocation, "city" | "plant">) => [l.plant, l.city].filter(Boolean).join(", ");
 
 export function latestDemand(schedules: Schedule[], lines: ScheduleLine[]): DemandRow[] {
