@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
-import { listPlans, loadPlan } from "@/lib/data";
+import { planForDate, loadPlan } from "@/lib/data";
 import { adherence, computePlan, pct, type DailyEntry } from "@/lib/engine";
 import { fmt } from "@/lib/format";
 import { DailyEntryForm } from "./DailyEntryForm";
@@ -13,16 +13,11 @@ export default async function Daily({ searchParams }: PageProps<"/daily">) {
   const sb = await createClient();
 
   // Plan that covers this month: latest plan whose horizon includes it
-  const plans = await listPlans();
-  const covering = plans.find((p) => {
-    const [y, m] = p.start_month.split("-").map(Number);
-    const [dy, dm] = date.split("-").map(Number);
-    const idx = (dy - y) * 12 + (dm - m);
-    return idx >= 0 && idx < p.working_days.length;
-  });
+  const cov = await planForDate(date);
+  const covering = cov?.plan;
+  const mIdx = cov?.mIdx ?? 0;
   const data = covering ? await loadPlan(covering.id) : null;
   const r = data ? computePlan(data) : null;
-  const mIdx = covering ? (Number(date.slice(0, 4)) - Number(covering.start_month.slice(0, 4))) * 12 + Number(date.slice(5, 7)) - Number(covering.start_month.slice(5, 7)) : 0;
 
   const [{ data: lines }, { data: products }, { data: dayRows }, { data: monthRows }] = await Promise.all([
     sb.from("lines").select("id,name").order("sort").order("name"),

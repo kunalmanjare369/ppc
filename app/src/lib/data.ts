@@ -14,6 +14,17 @@ export async function listPlans() {
   return all<Plan & { created_at: string }>(sb.from("plans").select("*").order("start_month", { ascending: false }).order("created_at", { ascending: false }));
 }
 
+/** Latest plan whose month horizon includes this date, and the month's index in it. */
+export async function planForDate(date: string) {
+  const [dy, dm] = date.split("-").map(Number);
+  for (const p of await listPlans()) {
+    const [y, m] = p.start_month.split("-").map(Number);
+    const mIdx = (dy - y) * 12 + (dm - m);
+    if (mIdx >= 0 && mIdx < p.working_days.length) return { plan: p, mIdx };
+  }
+  return null;
+}
+
 export async function latestPlanId(): Promise<string | null> {
   return (await listPlans())[0]?.id ?? null;
 }

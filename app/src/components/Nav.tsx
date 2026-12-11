@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 const items: [string, string][] = [
   ["/", "Dashboard"],
   ["/plans", "Plans (S&OP)"],
+  ["/today", "Today's plan & shortage"],
   ["/daily", "Daily production"],
   ["/masters/products", "Products & BOM"],
   ["/masters/parts", "Child parts"],

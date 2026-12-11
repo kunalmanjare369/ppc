@@ -7,7 +7,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
   const { data } = await sb.auth.getClaims();
   return (
     <div className="flex min-h-screen">
-      <aside className="sticky top-0 flex h-screen w-52 shrink-0 flex-col border-r border-slate-200 bg-white p-3">
+      <aside className="print:hidden sticky top-0 flex h-screen w-52 shrink-0 flex-col border-r border-slate-200 bg-white p-3">
         <div className="mb-4 px-3">
           <div className="text-base font-semibold text-slate-900">PPC Desk</div>
           <div className="text-xs text-slate-500">Plan · Load · Material · Control</div>
