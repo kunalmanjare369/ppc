@@ -14,9 +14,14 @@ type Row = { key: string; company: string; custNo: string | null; custDesc: stri
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
+type Stage = "rfg" | "fg" | "other";
+/** RFG… = development, FG… = mass production (Excel's leading ' ignored) */
+const stageOf = (code: string): Stage => (/^'?RFG/i.test(code.trim()) ? "rfg" : /^'?FG/i.test(code.trim()) ? "fg" : "other");
+
 export function PartsByCompany({ customers, links, parts, bomOf, childParts }: { customers: { id: string; name: string }[]; links: Link[]; parts: Part[]; bomOf: Record<string, ChildRow[]>; childParts: PartLite[] }) {
   const [co, setCo] = useState("");
   const [q, setQ] = useState("");
+  const [st, setSt] = useState<"" | Stage>("");
   const [ed, setEd] = useState<(Omit<PartEdit, "children"> & { rowKey: string }) | null>(null);
   const [kids, setKids] = useState<ChildRow[]>([]);
   const [msg, setMsg] = useState("");
@@ -84,7 +89,8 @@ export function PartsByCompany({ customers, links, parts, bomOf, childParts }: {
   })();
 
   const ql = q.trim().toLowerCase();
-  const shown = rows.filter((r) => (!co || r.key === co) && (!ql || [r.custNo, r.custDesc, r.p.code, r.p.name, r.p.description, r.p.mfr_part_no, r.p.supplier, r.p.dev_no, r.p.prod_no].some((x) => x?.toLowerCase().includes(ql))));
+  const inCo = rows.filter((r) => !co || r.key === co);
+  const shown = inCo.filter((r) => (!st || stageOf(r.p.code) === st) && (!ql || [r.custNo, r.custDesc, r.p.code, r.p.name, r.p.description, r.p.mfr_part_no, r.p.supplier, r.p.dev_no, r.p.prod_no].some((x) => x?.toLowerCase().includes(ql))));
   const groups = new Map<string, Row[]>();
   shown.forEach((r) => groups.set(r.key, [...(groups.get(r.key) ?? []), r]));
 
@@ -143,6 +149,16 @@ export function PartsByCompany({ customers, links, parts, bomOf, childParts }: {
 
       <div className="card space-y-3 p-4">
         <input className="input w-full" placeholder="Search customer part no., our part no., name, description, manufacturer part no., supplier…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 text-xs font-medium text-slate-500">Stage</span>
+          {([["", "All", "bg-brand-700 ring-brand-700"], ["rfg", "RFG · development", "bg-amber-600 ring-amber-600"], ["fg", "FG · mass production", "bg-emerald-700 ring-emerald-700"], ["other", "Other codes", "bg-slate-700 ring-slate-700"]] as const)
+            .filter(([k]) => !k || k !== "other" || inCo.some((r) => stageOf(r.p.code) === "other"))
+            .map(([k, label, on]) => (
+              <button key={k} className={`rounded-full px-3 py-1 text-xs font-semibold ring-1 ${st === k ? on + " text-white" : "bg-white text-slate-700 ring-slate-200 hover:bg-slate-50"}`} onClick={() => setSt(k)}>
+                {label} · {k ? inCo.filter((r) => stageOf(r.p.code) === k).length : inCo.length}
+              </button>
+            ))}
+        </div>
         <div className="flex flex-wrap gap-1.5">
           <button className={`rounded-full px-3 py-1 text-xs font-medium ring-1 ${!co ? "bg-brand-700 text-white ring-brand-700" : "bg-white text-slate-700 ring-slate-200 hover:bg-slate-50"}`} onClick={() => setCo("")}>
             All companies · {rows.length}
