@@ -9,6 +9,7 @@ import { parseEbom, bomLines, fgStage, type Ebom } from "@/lib/ebom";
 import { latestDemand, locationName, partKey } from "@/lib/demand";
 import { ymOf, ymLabel } from "@/lib/mail-schedule";
 import { fmt } from "@/lib/format";
+import { followLevel, LEVEL_ORDER, type Level } from "@/lib/followup";
 import { LinkPicker } from "../requirements/RequirementsView";
 import type { DemandData } from "@/lib/data";
 
@@ -147,6 +148,53 @@ export function RndView({ data, fgs, partCodes, hasAi }: { data: DemandData; fgs
       router.refresh();
     });
 
+  // ---- daily follow-up (all customers, whatever the filter shows) ----
+  const schedCust = new Map(data.schedules.map((x) => [x.id, x.customer_id]));
+  const needOf = useMemo(() => {
+    const m = new Map<string, { ym: number; qty: number }>(); // first month from now with qty, regular or trial
+    for (const l of data.lines) {
+      const ym = ymOf(l.month);
+      if (ym < nowM || !(l.qty > 0)) continue;
+      const k = schedCust.get(l.schedule_id) + "|" + partKey(l.customer_part_no);
+      const had = m.get(k);
+      if (!had || ym < had.ym) m.set(k, { ym, qty: l.qty });
+      else if (ym === had.ym) had.qty += l.qty;
+    }
+    return m;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data.lines, data.schedules, nowM]);
+  const follow = allWaiting
+    .map((l) => {
+      const need = needOf.get(l.customer_id + "|" + partKey(l.customer_part_no)) ?? null;
+      return { l, need, ...followLevel({ rnd_sent_on: l.rnd_sent_on!, rnd_followup_on: l.rnd_followup_on, rnd_followups: l.rnd_followups }, today, need?.ym ?? null) };
+    })
+    .sort((a, b) => LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level] || (a.need?.ym ?? 1e9) - (b.need?.ym ?? 1e9) || b.waiting - a.waiting);
+  const due = follow.filter((f) => f.level !== "done");
+  const followOf = new Map(follow.map((f) => [f.l.customer_id + "|" + f.l.customer_part_no, f]));
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const followUp = (list: typeof follow, label: string) =>
+    start(async () => {
+      const r = await saveRows("customer_parts", list.map(({ l }) => {
+        const k = l.customer_id + "|" + l.customer_part_no;
+        return { customer_id: l.customer_id, customer_part_no: l.customer_part_no, rnd_followup_on: today, rnd_followups: (l.rnd_followups ?? 0) + 1, rnd_note: notes[k]?.trim() || l.rnd_note || null };
+      }));
+      setMsg(r.ok ? label : "Error: " + r.error);
+      if (r.ok) { setNotes({}); router.refresh(); }
+    });
+  const copyMail = () => {
+    const txt = [
+      "Dear R&D team,",
+      "",
+      "Gentle reminder: please share our part no. / EBOM for the parts below.",
+      "",
+      ...due.map(({ l, need, waiting }) => `- ${custName.get(l.customer_id)} | ${l.customer_part_no} | ${l.description ?? ""} | with R&D since ${l.rnd_sent_on} (${waiting} days)${need ? ` | customer needs ${fmt(need.qty)} in ${ymLabel(need.ym)}` : ""}`),
+      "",
+      "Please confirm the expected date.",
+    ].join("\n");
+    navigator.clipboard?.writeText(txt).catch(() => {});
+    followUp(due, `Follow-up mail copied for ${due.length} part${due.length > 1 ? "s" : ""}; all marked followed up today.`);
+  };
+
   const unsend = (customer_id: string, customer_part_no: string) =>
     start(async () => {
       const r = await saveRows("customer_parts", [{ customer_id, customer_part_no, rnd_sent_on: null }]);
@@ -156,6 +204,73 @@ export function RndView({ data, fgs, partCodes, hasAi }: { data: DemandData; fgs
 
   return (
     <div className="space-y-4">
+      {/* daily follow-up alert: all companies */}
+      {follow.length > 0 && (() => {
+        const urgent = due.filter((f) => f.level === "urgent").length;
+        const tone = !due.length ? "green" : urgent ? "red" : "amber";
+        const T = {
+          green: { box: "border-emerald-200 bg-emerald-50", head: "text-emerald-900", sub: "text-emerald-800/80", icon: "bg-emerald-600" },
+          amber: { box: "border-amber-300 bg-amber-50", head: "text-amber-950", sub: "text-amber-900/80", icon: "bg-amber-500" },
+          red: { box: "border-rose-300 bg-rose-50", head: "text-rose-950", sub: "text-rose-900/80", icon: "bg-rose-600" },
+        }[tone];
+        const chip: Record<Level, [string, string]> = {
+          urgent: ["Urgent: customer needs it soon", "bg-rose-600 text-white"],
+          escalate: ["Escalate to R&D head", "bg-orange-500 text-white"],
+          due: ["Follow up today", "bg-amber-200 text-amber-950"],
+          done: ["Done today", "bg-emerald-100 text-emerald-800"],
+        };
+        return (
+          <div className={`overflow-hidden rounded-2xl border-2 shadow-sm ${T.box}`}>
+            <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+              <div className="flex items-center gap-3">
+                <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl text-xl font-bold text-white ${T.icon}`}>{due.length ? "!" : "✓"}</span>
+                <div>
+                  <div className={`text-base font-semibold ${T.head}`}>
+                    {due.length ? `Follow up with R&D today: ${due.length} part${due.length > 1 ? "s" : ""}` : `All R&D follow-ups done today (${follow.length})`}
+                  </div>
+                  <div className={`text-xs ${T.sub}`}>
+                    {due.length
+                      ? [urgent && `${urgent} urgent`, due.filter((f) => f.level === "escalate").length && `${due.filter((f) => f.level === "escalate").length} to escalate`, "all companies", "until our part no. comes"].filter(Boolean).join(" · ")
+                      : "Next follow-up tomorrow. Parts stay here until their EBOM is uploaded."}
+                  </div>
+                </div>
+              </div>
+              {due.length > 0 && <button className="btn-primary" disabled={pending} onClick={copyMail}>Copy follow-up mail ({due.length}) &amp; mark done</button>}
+            </div>
+            {due.length > 0 && (
+              <div className="max-h-[28rem] divide-y divide-black/5 overflow-auto border-t border-black/5 bg-white/70">
+                {due.map((f) => {
+                  const { l, need, waiting, level } = f;
+                  const k = l.customer_id + "|" + l.customer_part_no;
+                  return (
+                    <div key={k} className="flex flex-wrap items-center gap-x-5 gap-y-2 px-5 py-3">
+                      <div className="min-w-64 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-lg bg-white px-2 py-0.5 font-mono text-sm font-semibold text-slate-900 ring-1 ring-slate-300">{l.customer_part_no}</span>
+                          <span className="text-sm font-medium text-slate-800">{custName.get(l.customer_id)}</span>
+                          <span className={`chip ${chip[level][1]}`}>{chip[level][0]}</span>
+                        </div>
+                        <div className="mt-1 text-sm text-slate-700">{l.description || "—"}</div>
+                        <div className="mt-0.5 text-xs text-slate-500">
+                          With R&amp;D <b className={waiting > 7 ? "text-rose-700" : "text-slate-700"}>{waiting} day{waiting === 1 ? "" : "s"}</b> (sent {l.rnd_sent_on})
+                          {" · "}followed up {l.rnd_followups ?? 0}×{l.rnd_followup_on ? `, last ${l.rnd_followup_on}` : ""}
+                          {need && <> · customer needs <b className="text-slate-700">{fmt(need.qty)}</b> in {ymLabel(need.ym)}</>}
+                        </div>
+                        {l.rnd_note && <div className="mt-1 text-xs italic text-slate-600">R&amp;D said: “{l.rnd_note}”</div>}
+                      </div>
+                      <div className="flex w-full gap-2 sm:w-auto">
+                        <input className="input min-w-0 flex-1 py-1.5 text-xs sm:w-56" placeholder="R&D reply (optional)" value={notes[k] ?? ""} onChange={(x) => setNotes({ ...notes, [k]: x.target.value })} onKeyDown={(x) => x.key === "Enter" && followUp([f], `Followed up ${l.customer_part_no}.`)} />
+                        <button className="btn shrink-0 border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-50" disabled={pending} onClick={() => followUp([f], `Followed up ${l.customer_part_no}.`)}>Followed up ✓</button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       <div className="card flex flex-wrap items-end gap-3 p-4">
         <label className="space-y-1 text-xs font-medium text-slate-600">
           Customer
@@ -323,8 +438,10 @@ export function RndView({ data, fgs, partCodes, hasAi }: { data: DemandData; fgs
                 <span className="rounded-lg bg-sky-50 px-2 py-1 font-mono text-xs font-semibold text-sky-800 ring-1 ring-sky-200">{l.customer_part_no}</span>
                 <div className="min-w-0 flex-1">
                   <div className="font-medium text-slate-900">{l.description || "—"}</div>
-                  <div className="text-xs text-slate-500">{custName.get(l.customer_id)} · sent {l.rnd_sent_on} · {days(l.rnd_sent_on!)} days waiting</div>
+                  <div className="text-xs text-slate-500">{custName.get(l.customer_id)} · sent {l.rnd_sent_on} · {days(l.rnd_sent_on!)} days waiting · followed up {l.rnd_followups ?? 0}×{l.rnd_followup_on ? `, last ${l.rnd_followup_on}` : ""}</div>
+                  {l.rnd_note && <div className="text-xs italic text-slate-600">R&amp;D said: “{l.rnd_note}”</div>}
                 </div>
+                {followOf.get(l.customer_id + "|" + l.customer_part_no)?.level === "done" ? <span className="chip bg-emerald-50 text-emerald-700">Followed up today</span> : <span className="chip bg-amber-50 text-amber-800">Follow-up due</span>}
                 <button className="text-xs text-slate-400 hover:text-rose-600 hover:underline" onClick={() => unsend(l.customer_id, l.customer_part_no)}>Remove from R&amp;D list</button>
               </div>
               </div>
