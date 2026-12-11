@@ -506,6 +506,11 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
                       </div>
                     </div>
                   </div>
+                  <div className="flex flex-wrap items-center gap-2 px-5 pb-3">
+                    {ebomBtn({ customer_id: n.customer_id, customer_part_no: n.part }, "⬆ Upload EBOM")}
+                    <span className="text-[11px] text-slate-400">R&amp;D already sent the EBOM for {n.part}? Upload it: the FG and BOM are made and linked</span>
+                  </div>
+                  {tgt?.key === n.customer_id + "|" + n.part && <div className="px-5 pb-4">{preview}</div>}
                 </div>
               );
             })}
