@@ -1,5 +1,7 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { editPart, type PartEdit } from "./actions";
 import { fgStage } from "@/lib/ebom";
 
 export type Part = {
@@ -14,6 +16,31 @@ const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 export function PartsByCompany({ customers, links, parts }: { customers: { id: string; name: string }[]; links: Link[]; parts: Part[] }) {
   const [co, setCo] = useState("");
   const [q, setQ] = useState("");
+  const [ed, setEd] = useState<(PartEdit & { rowKey: string }) | null>(null);
+  const [msg, setMsg] = useState("");
+  const [pending, start] = useTransition();
+  const router = useRouter();
+  const open = (r: Row) =>
+    setEd({
+      rowKey: r.p.id + (r.custNo ?? ""), id: r.p.id, code: r.p.code, name: r.p.name, description: r.p.description ?? "", mfr_part_no: r.p.mfr_part_no ?? "",
+      supplier: r.p.supplier ?? "", dev_no: r.p.dev_no ?? "", prod_no: r.p.prod_no ?? "", added_on: r.p.added_on ?? "",
+      link: r.key.startsWith("t:") ? null : { customer_id: r.key, old: r.custNo, part_no: r.custNo ?? "", description: r.custDesc ?? "" },
+    });
+  const save = () =>
+    ed &&
+    start(async () => {
+      const r = await editPart(ed);
+      if (!r.ok) return setMsg("Error: " + r.error);
+      setMsg(`Saved ${ed.code.trim().toUpperCase()}.`);
+      setEd(null);
+      router.refresh();
+    });
+  const F = ({ k, label, mono, type, wide }: { k: "code" | "name" | "description" | "mfr_part_no" | "supplier" | "dev_no" | "prod_no" | "added_on"; label: string; mono?: boolean; type?: string; wide?: boolean }) => (
+    <label className={`space-y-0.5 text-[11px] font-medium text-slate-600 ${wide ? "sm:col-span-2" : ""}`}>
+      {label}
+      <input type={type ?? "text"} className={`input w-full py-1.5 text-xs ${mono ? "font-mono" : ""}`} value={ed![k]} onChange={(e) => setEd({ ...ed!, [k]: e.target.value })} />
+    </label>
+  );
 
   // a part belongs to the company it is linked to (their part no. = ours); unlinked parts go by the customer on the product
   const rows = useMemo(() => {
@@ -45,6 +72,39 @@ export function PartsByCompany({ customers, links, parts }: { customers: { id: s
   const shown = rows.filter((r) => (!co || r.key === co) && (!ql || [r.custNo, r.custDesc, r.p.code, r.p.name, r.p.description, r.p.mfr_part_no, r.p.supplier, r.p.dev_no, r.p.prod_no].some((x) => x?.toLowerCase().includes(ql))));
   const groups = new Map<string, Row[]>();
   shown.forEach((r) => groups.set(r.key, [...(groups.get(r.key) ?? []), r]));
+
+  const editForm = (r: Row) => ed && (
+    <div className="border-b border-brand-200 bg-brand-50/50 px-5 py-4">
+      <div className="mb-2 text-sm font-semibold text-slate-900">Edit {r.p.code} <span className="font-normal text-slate-500">· {r.company}</span></div>
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            {ed.link && (
+                              <>
+                                <label className="space-y-0.5 text-[11px] font-medium text-slate-600">
+                                  Their part no. ({r.company})
+                                  <input className="input w-full py-1.5 font-mono text-xs" placeholder="none" value={ed.link.part_no} onChange={(e) => setEd({ ...ed, link: { ...ed.link!, part_no: e.target.value } })} />
+                                </label>
+                                <label className="space-y-0.5 text-[11px] font-medium text-slate-600">
+                                  Their description
+                                  <input className="input w-full py-1.5 text-xs" value={ed.link.description} onChange={(e) => setEd({ ...ed, link: { ...ed.link!, description: e.target.value } })} />
+                                </label>
+                              </>
+                            )}
+                            {F({ k: "code", label: "Our part no. *", mono: true })}
+                            {F({ k: "name", label: "Part name *" })}
+                            {F({ k: "description", label: "Description", wide: true })}
+                            {F({ k: "mfr_part_no", label: "Manufacturer part no.", mono: true })}
+                            {F({ k: "supplier", label: "Supplier name" })}
+                            {F({ k: "dev_no", label: "Development no.", mono: true })}
+                            {F({ k: "prod_no", label: "Production no.", mono: true })}
+                            {F({ k: "added_on", label: "Date", type: "date" })}
+                          </div>
+                          {ed.link?.old && !ed.link.part_no.trim() && <p className="mt-2 text-xs text-amber-700">Their part no. is empty: the link to {ed.link.old} will be removed.</p>}
+                          <div className="mt-3 flex gap-2">
+                            <button className="btn-primary" disabled={pending || !ed.code.trim() || !ed.name.trim()} onClick={save}>{pending ? "Saving…" : "Save"}</button>
+                            <button className="btn" onClick={() => setEd(null)}>Cancel</button>
+</div>
+    </div>
+  );
 
   return (
     <div className="space-y-4">
@@ -85,6 +145,7 @@ export function PartsByCompany({ customers, links, parts }: { customers: { id: s
               {list.some((r) => !r.custNo) && <span className="chip bg-amber-50 text-amber-800">{list.filter((r) => !r.custNo).length} without their part no.</span>}
             </div>
           </div>
+          {(() => { const r = list.find((x) => ed?.rowKey === x.p.id + (x.custNo ?? "")); return r && editForm(r); })()}
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="text-left text-[11px] uppercase tracking-wide text-slate-400">
@@ -96,13 +157,15 @@ export function PartsByCompany({ customers, links, parts }: { customers: { id: s
                   <th className="px-3 py-2 font-medium">Supplier</th>
                   <th className="px-3 py-2 text-right font-medium">BOM</th>
                   <th className="px-3 py-2 font-medium">Added</th>
+                  <th className="px-3 py-2"></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {list.map((r) => {
                   const st = fgStage(r.p.code);
+                  const rk = r.p.id + (r.custNo ?? "");
                   return (
-                    <tr key={r.p.id + (r.custNo ?? "")} className={r.p.active ? "" : "opacity-50"}>
+                    <tr key={rk} className={ed?.rowKey === rk ? "bg-brand-50 ring-2 ring-inset ring-brand-300" : r.p.active ? "" : "opacity-50"}>
                       <td className="px-5 py-2.5 align-top">
                         {r.custNo ? <span className="whitespace-nowrap rounded-md bg-sky-50 px-1.5 py-0.5 font-mono text-xs font-semibold text-sky-800 ring-1 ring-sky-200">{r.custNo}</span> : <span className="text-xs text-slate-400">—</span>}
                       </td>
@@ -122,6 +185,7 @@ export function PartsByCompany({ customers, links, parts }: { customers: { id: s
                       <td className="px-3 py-2.5 align-top text-xs text-slate-600">{r.p.supplier || <span className="text-slate-300">—</span>}</td>
                       <td className="px-3 py-2.5 text-right align-top text-xs tabular-nums">{r.p.bom ? `${r.p.bom} parts` : <span className="chip bg-amber-50 text-amber-800">No BOM</span>}</td>
                       <td className="whitespace-nowrap px-3 py-2.5 align-top text-xs text-slate-500">{r.p.added_on ?? "—"}</td>
+                      <td className="px-3 py-2.5 align-top"><button className="btn px-2.5 py-1 text-xs" onClick={() => open(r)}>Edit</button></td>
                     </tr>
                   );
                 })}
@@ -131,6 +195,7 @@ export function PartsByCompany({ customers, links, parts }: { customers: { id: s
         </div>
       ))}
       {!shown.length && <div className="card p-8 text-center text-sm text-slate-500">No parts match.</div>}
+      {msg && <button className="fixed bottom-5 right-5 z-50 max-w-sm rounded-xl bg-slate-900 px-4 py-2.5 text-left text-sm text-white shadow-lg" onClick={() => setMsg("")}>{msg}</button>}
     </div>
   );
 }

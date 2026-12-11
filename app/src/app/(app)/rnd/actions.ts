@@ -53,7 +53,8 @@ export async function saveEbom(x: EbomSave) {
 /** Customer part no. = our part no. typed by hand (e.g. the number R&D mailed): link it, creating the FG if it is new. */
 export async function linkByCode(x: { customer_id: string; customer_part_no: string; description: string; code: string; extra?: { name: string; description: string; mfr_part_no: string; supplier: string; added_on: string } }) {
   const sb = await createClient();
-  const code = x.code.trim().toUpperCase();
+  const clean = (s: string) => s.trim().replace(/^'+/, "").trim(); // Excel's leading '
+  const code = clean(x.code).toUpperCase();
   if (!code) return { ok: false as const, error: "Type our part no." };
   const { data: hit } = await sb.from("products").select("id, code").ilike("code", code.replace(/[%_\\]/g, "\\$&")).maybeSingle();
   let id = hit?.id as string | undefined;
@@ -62,8 +63,8 @@ export async function linkByCode(x: { customer_id: string; customer_part_no: str
     id = crypto.randomUUID();
     const e = x.extra;
     const { error } = await sb.from("products").insert({
-      id, code, name: e?.name.trim() || x.description.trim() || code, customer: cust?.name ?? null, customer_part_no: x.customer_part_no, active: true,
-      description: e?.description.trim() || x.description.trim() || null, mfr_part_no: e?.mfr_part_no.trim() || null, supplier: e?.supplier.trim() || null, ...(e?.added_on ? { added_on: e.added_on } : {}),
+      id, code, name: clean(e?.name ?? "") || x.description.trim() || code, customer: cust?.name ?? null, customer_part_no: x.customer_part_no, active: true,
+      description: e?.description.trim() || x.description.trim() || null, mfr_part_no: clean(e?.mfr_part_no ?? "") || null, supplier: clean(e?.supplier ?? "") || null, ...(e?.added_on ? { added_on: e.added_on } : {}),
     });
     if (error) return { ok: false as const, error: error.message };
   }
