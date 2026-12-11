@@ -24,6 +24,16 @@ function val(c: Cell): V {
   if (o.text) return o.text;
   return null;
 }
+/** Whole worksheet as a 2-D array of plain values (used by the stock upload). */
+export function sheetToRows(ws: ExcelJS.Worksheet): V[][] {
+  const out: V[][] = [];
+  ws.eachRow({ includeEmpty: true }, (row, r) => {
+    const cells: V[] = [];
+    row.eachCell({ includeEmpty: true }, (c, i) => (cells[i - 1] = val(c)));
+    out[r - 1] = cells;
+  });
+  return Array.from(out, (r) => r ?? []);
+}
 const str = (c: Cell) => {
   const v = val(c);
   return v == null ? "" : String(v).replace(/ /g, " ").trim();

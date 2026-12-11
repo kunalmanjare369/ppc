@@ -2,6 +2,7 @@
 import { useMemo, useState } from "react";
 import { Grid, fmt, type Col } from "@/components/Grid";
 import { useEditable, SaveBar } from "@/components/useEditable";
+import { ScheduleMail } from "./ScheduleMail";
 import { computePlan, emptyPlanProduct, type PlanData, type PlanProduct, type FgResult } from "@/lib/engine";
 
 type Row = PlanProduct & { r: FgResult };
@@ -22,6 +23,8 @@ export function SalesPlanner({ data }: { data: PlanData }) {
   const [q, setQ] = useState("");
   const [cust, setCust] = useState("");
   const [hideZero, setHideZero] = useState(true);
+  const [mail, setMail] = useState(false);
+  const [note, setNote] = useState("");
   const [show, setShow] = useState({ ss: false, closing: true, days: true, excess: false });
   const customers = [...new Set(data.products.map((p) => p.customer ?? ""))].filter(Boolean).sort();
 
@@ -83,6 +86,7 @@ export function SalesPlanner({ data }: { data: PlanData }) {
         msg={ed.msg}
         onSave={() => ed.save("plan_products", ({ product_id, sales, safety_days, fg_stock, wip, line_stock }) => ({ plan_id: data.plan.id, product_id, sales, safety_days, fg_stock, wip, line_stock }))}
       >
+        <button className="btn" onClick={() => setMail(!mail)}>Paste schedule from mail</button>
         <input className="input w-56" placeholder="Search code / description" value={q} onChange={(e) => setQ(e.target.value)} />
         <select className="input" value={cust} onChange={(e) => setCust(e.target.value)}>
           <option value="">All customers</option>
@@ -100,6 +104,21 @@ export function SalesPlanner({ data }: { data: PlanData }) {
           </label>
         ))}
       </SaveBar>
+      {mail && (
+        <ScheduleMail
+          products={data.products}
+          rows={ed.rows}
+          startMonth={data.plan.start_month}
+          monthLabels={m}
+          onClose={() => setMail(false)}
+          onApply={(changes, msg) => {
+            ed.patch(changes);
+            setNote(msg);
+            setMail(false);
+          }}
+        />
+      )}
+      {note && ed.dirty.size > 0 && <p className="mb-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">{note}</p>}
       <Grid
         rows={rows}
         cols={cols}

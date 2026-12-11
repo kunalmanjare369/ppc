@@ -41,6 +41,16 @@ export async function deleteRows(table: Table, match: Record<string, unknown>[])
   return { ok: true };
 }
 
+/** Remember the customer's part number on each confirmed FG (from a pasted schedule). */
+export async function rememberCustomerParts(pairs: { id: string; customer_part_no: string }[]) {
+  const sb = await createClient();
+  for (const p of pairs) {
+    const { error } = await sb.from("products").update({ customer_part_no: p.customer_part_no }).eq("id", p.id);
+    if (error) return { ok: false, error: error.message };
+  }
+  return { ok: true };
+}
+
 export async function createPlan(form: FormData) {
   const n = Number(form.get("months") || 6);
   const start = String(form.get("start_month")) + "-01";

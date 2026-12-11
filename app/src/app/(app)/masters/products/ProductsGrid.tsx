@@ -16,6 +16,7 @@ export function ProductsGrid({ initial, lines }: { initial: R[]; lines: { id: st
         { key: "customer", label: "Customer", type: "text", edit: true, w: 100 },
         { key: "code", label: "FG code", type: "text", edit: true, w: 170 },
         { key: "name", label: "Description", type: "text", edit: true, w: 300 },
+        { key: "customer_part_no", label: "Customer part no.", type: "text", edit: true, w: 130 },
         { key: "line_id", label: "Assembly line", type: "select", edit: true, options: lines.map((l) => ({ value: l.id, label: l.name })), cls: (r) => (r.line_id ? "" : "warn-bg") },
         { key: "safety_days", label: "Safety days", edit: true },
         { key: "active", label: "Active", type: "select", edit: true, options: [{ value: "true", label: "Yes" }, { value: "false", label: "No" }] },

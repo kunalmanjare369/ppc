@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --test src/lib/engine.test.ts",
+    "test": "node --test src/lib/*.test.ts",
     "import-excel": "node --env-file-if-exists=.env.local scripts/import-excel.ts"
   },
   "dependencies": {

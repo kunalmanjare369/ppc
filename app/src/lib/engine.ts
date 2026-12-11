@@ -73,7 +73,7 @@ export type Line = {
   cycle_time_sec: number | null;
   shift_minutes: number;
 };
-export type Product = { id: string; code: string; name: string; customer: string | null; line_id: string | null; safety_days: number };
+export type Product = { id: string; code: string; name: string; customer: string | null; line_id: string | null; safety_days: number; customer_part_no?: string | null };
 export type Part = {
   id: string;
   code: string;

@@ -23,6 +23,11 @@ export function useEditable<R>(initial: R[], key: (r: R) => string) {
     setRows((rs) => rs.map((r, i) => (i === ri ? setPath(r, path, v) : r)));
     setDirty((d) => new Set(d).add(key(rows[ri])));
   };
+  /** Bulk change by row key (e.g. a stock file); marks those rows unsaved. */
+  const patch = (changes: Map<string, Partial<R>>) => {
+    setRows((rs) => rs.map((r) => (changes.has(key(r)) ? { ...r, ...changes.get(key(r)) } : r)));
+    setDirty((d) => new Set([...d, ...changes.keys()]));
+  };
   const add = (r: R) => {
     setRows((rs) => [...rs, r]);
     setDirty((d) => new Set(d).add(key(r)));
@@ -44,7 +49,7 @@ export function useEditable<R>(initial: R[], key: (r: R) => string) {
       setRows((rs) => rs.filter((x) => key(x) !== key(r)));
       router.refresh();
     });
-  return { rows, setRows, edit, add, dirty, save, remove, pending, msg };
+  return { rows, setRows, edit, patch, add, dirty, save, remove, pending, msg };
 }
 
 export function SaveBar({ dirty, pending, msg, onSave, children }: { dirty: number; pending: boolean; msg: { ok: boolean; text: string } | null; onSave: () => void; children?: React.ReactNode }) {

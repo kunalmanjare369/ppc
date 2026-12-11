@@ -2,6 +2,7 @@
 import { useMemo, useState } from "react";
 import { Grid, fmt, money, type Col } from "@/components/Grid";
 import { useEditable, SaveBar } from "@/components/useEditable";
+import { StockUpload } from "./StockUpload";
 import { computePlan, emptyPlanPart, PART_STOCK_FIELDS, type PlanData, type PlanPart, type PartResult } from "@/lib/engine";
 
 type Row = PlanPart & { r: PartResult };
@@ -22,6 +23,8 @@ export function MrpPlanner({ data }: { data: PlanData }) {
   const [q, setQ] = useState("");
   const [sup, setSup] = useState("");
   const [only, setOnly] = useState<"demand" | "short" | "all">("demand");
+  const [upload, setUpload] = useState(false);
+  const [note, setNote] = useState("");
   const [show, setShow] = useState({ stock: true, tent: false, closing: false, days: true, value: false });
   const suppliers = [...new Set(data.parts.map((p) => p.supplier ?? ""))].filter(Boolean).sort();
 
@@ -84,6 +87,7 @@ export function MrpPlanner({ data }: { data: PlanData }) {
           ed.save("plan_parts", (x) => ({ ...x, plan_id: data.plan.id }))
         }
       >
+        <button className="btn" onClick={() => setUpload(!upload)}>Upload stock file</button>
         <input className="input w-56" placeholder="Search part / FG code" value={q} onChange={(e) => setQ(e.target.value)} />
         <select className="input max-w-52" value={sup} onChange={(e) => setSup(e.target.value)}>
           <option value="">All suppliers</option>
@@ -104,6 +108,20 @@ export function MrpPlanner({ data }: { data: PlanData }) {
           </label>
         ))}
       </SaveBar>
+      {upload && (
+        <StockUpload
+          parts={data.parts}
+          rows={ed.rows}
+          onClose={() => setUpload(false)}
+          onApply={(changes, msg) => {
+            ed.patch(changes);
+            setShow((s) => ({ ...s, stock: true }));
+            setNote(msg);
+            setUpload(false);
+          }}
+        />
+      )}
+      {note && ed.dirty.size > 0 && <p className="mb-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">{note}</p>}
       <div className="mb-2 flex gap-4 text-sm text-slate-600">
         <span>{rows.length} parts shown</span>
         <span>
