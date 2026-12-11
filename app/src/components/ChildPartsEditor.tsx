@@ -8,7 +8,7 @@ export const blankChild = (): ChildRow => ({ code: "", name: "", qty: "1", unit:
 export const childLines = (kids: ChildRow[]) =>
   kids.filter((k) => k.code.trim()).map((k) => ({ code: k.code.trim(), name: k.name.trim(), qty: Number(k.qty) || 0, unit: k.unit.trim() || "Nos", make: k.make.trim() }));
 
-export function ChildPartsEditor({ kids, setKids, parts }: { kids: ChildRow[]; setKids: (k: ChildRow[]) => void; parts: PartLite[] }) {
+export function ChildPartsEditor({ kids, setKids, parts, title = "Child parts (BOM)" }: { kids: ChildRow[]; setKids: (k: ChildRow[]) => void; parts: PartLite[]; title?: string }) {
   const known = new Map(parts.map((p) => [p.code.toUpperCase(), p]));
   const filled = kids.filter((k) => k.code.trim());
   // typing a known child code fills name, supplier and unit
@@ -34,7 +34,7 @@ export function ChildPartsEditor({ kids, setKids, parts }: { kids: ChildRow[]; s
   return (
           <div className="space-y-1.5 rounded-xl border border-violet-200 bg-violet-50/40 p-3">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <div className="text-xs font-semibold text-slate-800">Child parts (BOM) <span className="font-normal text-slate-500">· {filled.length} added</span></div>
+              <div className="text-xs font-semibold text-slate-800">{title} <span className="font-normal text-slate-500">· {filled.length} added</span></div>
               <div className="text-[11px] text-slate-500">Tip: paste rows from Excel into a code box (code, name, qty, supplier)</div>
             </div>
             <div className="overflow-x-auto">

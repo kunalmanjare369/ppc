@@ -12,6 +12,7 @@ import { fmt } from "@/lib/format";
 import { followLevel, LEVEL_ORDER, type Level } from "@/lib/followup";
 import { LinkPicker, type NewPart, type PartLite } from "../requirements/RequirementsView";
 import { PoBox, type Po } from "./PoBox";
+import { ChildPartsEditor, blankChild, childLines, type ChildRow } from "@/components/ChildPartsEditor";
 import type { DemandData } from "@/lib/data";
 
 export type Fg = { id: string; code: string; name: string; customer: string | null; customer_part_no: string | null; dev_no: string | null; prod_no: string | null; ebom_ref: string | null; bom: number };
@@ -39,6 +40,8 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
   const [gone, setGone] = useState<Record<string, string>>({});
   const [del, setDel] = useState<{ code: string; name: string; qty: number; unit: string } | null>(null);
   const [reason, setReason] = useState("");
+  // child parts added by hand to the uploaded EBOM (missing or wrong in R&D's file)
+  const [extra, setExtra] = useState<ChildRow[]>([]);
   const [form, setForm] = useState({ code: "", name: "", customer_id: "", customerPartNo: "" });
   const [cf, setCf] = useState(""); // customer filter
 
@@ -98,6 +101,12 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
 
   const bom = e && bomLines(e);
   const keep = bom ? bom.lines.filter((l) => !(l.code in gone)) : [];
+  const inEbom = new Set(keep.map((l) => l.code.toUpperCase()));
+  const manual = childLines(extra).map((k) => ({ ...k, code: k.code.toUpperCase() }));
+  const twice = manual.filter((k, i) => inEbom.has(k.code) || manual.findIndex((m) => m.code === k.code) < i);
+  const noQty = manual.filter((k) => !(k.qty > 0));
+  const added = manual.filter((k) => k.qty > 0 && !twice.includes(k));
+  const total = keep.length + added.length;
   const link = e && data.links.find((l) => partKey(l.customer_part_no) === partKey(form.customerPartNo) && (!form.customer_id || l.customer_id === form.customer_id));
   const linkedFg = link?.product_id ? fgById.get(link.product_id) : undefined;
   const sameCode = fgs.find((f) => f.code.toUpperCase() === form.code.trim().toUpperCase());
@@ -108,6 +117,7 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
     const byName = data.customers.find((c) => norm(c.name) === norm(x.customer)) ?? data.customers.find((c) => norm(x.customer) && (norm(c.name).includes(norm(x.customer)) || norm(x.customer).includes(norm(c.name))));
     setE({ ...x, file });
     setGone({});
+    setExtra([]);
     setForm({ code: x.fgCode, name: x.product, customer_id: byPart?.customer_id ?? byName?.id ?? "", customerPartNo: x.customerPartNo });
     setMsg("");
   };
@@ -152,7 +162,7 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
           ebom_ref: [e.doc, e.rev && "Rev " + e.rev, e.date].filter(Boolean).join(" · ") || e.file,
         },
         linked_product_id: linkedFg?.id ?? null,
-        lines: keep,
+        lines: [...keep, ...added],
         removed: bom.lines.filter((l) => l.code in gone).map((l) => ({ code: l.code, name: l.name, qty: l.qty, reason: gone[l.code] })),
         link: form.customer_id && form.customerPartNo.trim() ? { customer_id: form.customer_id, customer_part_no: link?.customer_part_no ?? form.customerPartNo.trim(), description: link?.description ?? form.name.trim() } : null,
       });
@@ -454,6 +464,18 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
                 </tbody>
               </table>
             </div>
+            <div className="space-y-2">
+              {extra.length ? (
+                <>
+                  <ChildPartsEditor kids={extra} setKids={setExtra} parts={parts} title="Child parts added by hand" />
+                  {twice.length > 0 && <p className="rounded-lg bg-rose-50 px-3 py-1.5 text-xs text-rose-800">Not added, already in the list: {twice.map((k) => k.code).join(", ")}. To change its qty, delete that EBOM row (with reason) and add it here.</p>}
+                  {noQty.length > 0 && <p className="text-xs text-amber-800">Give a qty per FG for: {noQty.map((k) => k.code).join(", ")}</p>}
+                  {added.length > 0 && <p className="text-xs text-brand-700">✓ {added.length} child part{added.length > 1 ? "s" : ""} added by hand will go into the BOM with the EBOM rows.</p>}
+                </>
+              ) : (
+                <button type="button" className="btn border-dashed border-violet-300 px-3 py-1.5 text-xs text-violet-800" onClick={() => setExtra([blankChild()])}>+ Add child part manually</button>
+              )}
+            </div>
             {bom.skipped.length > 0 && (
               <p className="text-xs text-amber-800">Not added (no SAP code): {bom.skipped.map((s) => `${s.sno} ${s.desc}`).join("; ")}. Add them in <Link className="underline" href="/masters/parts">Child parts</Link> if you plan them.</p>
             )}
@@ -478,8 +500,8 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
               </div>
             )}
             <div className="flex flex-wrap gap-2">
-              <button className="btn-primary" disabled={pending || !form.code.trim() || !form.name.trim() || !keep.length} onClick={save}>
-                {pending ? "Saving…" : `Create FG, BOM (${keep.length} parts) and link`}
+              <button className="btn-primary" disabled={pending || !form.code.trim() || !form.name.trim() || !total} onClick={save}>
+                {pending ? "Saving…" : `Create FG, BOM (${total} parts${added.length ? `, ${added.length} added by hand` : ""}) and link`}
               </button>
               <button className="btn" onClick={() => setE(null)}>Cancel</button>
             </div>
