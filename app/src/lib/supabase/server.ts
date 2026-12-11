@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { createClient as createAdminClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
+import { connection } from "next/server";
 
 /**
  * PPC_LOGIN_OFF=1 switches the login off: the server talks to the database with the secret
@@ -11,6 +12,7 @@ export const LOGIN_OFF = process.env.PPC_LOGIN_OFF === "1";
 
 export async function createClient() {
   if (LOGIN_OFF) {
+    await connection(); // always read live data: without cookies() Next would freeze pages at build time
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
     if (!key) throw new Error("PPC_LOGIN_OFF=1 needs SUPABASE_SERVICE_ROLE_KEY set on the server.");
     return createAdminClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, key, { auth: { persistSession: false, autoRefreshToken: false } }) as unknown as Awaited<ReturnType<typeof sessionClient>>;
