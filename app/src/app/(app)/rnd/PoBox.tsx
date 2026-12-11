@@ -7,6 +7,21 @@ import { readScreenshot } from "../requirements/actions";
 import { savePo, deletePo } from "./actions";
 import { parsePo, pickLine, STAGE_LABEL, type PoLine, type PoStage } from "@/lib/po";
 
+/** Big screenshots → JPEG, longest side 2000 px: smaller upload, faster read. */
+async function shrink(f: File): Promise<File> {
+  if (f.size < 1.2e6) return f;
+  const img = await createImageBitmap(f);
+  const k = Math.min(1, 2000 / Math.max(img.width, img.height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(img.width * k);
+  c.height = Math.round(img.height * k);
+  c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+  const b = await new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", 0.9));
+  return b ? new File([b], f.name.replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" }) : f;
+}
+
+const shotName = (type: string) => `PO screenshot ${new Date().toLocaleDateString("en-CA")}.${type.split("/")[1]?.replace("jpeg", "jpg") || "png"}`;
+
 export type Po = { id: string; customer_id: string; customer_part_no: string; po_no: string; po_date: string | null; rate: number | null; currency: string; stage: PoStage; file_name: string | null; created_at: string };
 
 const money = (r: number | null, cur: string) => (r == null ? "—" : `${cur === "INR" ? "₹" : cur + " "}${r.toLocaleString("en-IN", { maximumFractionDigits: 4 })}`);
@@ -25,11 +40,31 @@ export function PoBox({ customerId, custPartNo, pos, hasAi, stage }: { customerI
   const cur = pos[0];
   const prev = pos.find((p) => p.rate != null && p.id !== cur?.id);
 
+  // screenshot from the clipboard (Win+Shift+S, then this button or Ctrl+V in the box)
+  const fromClipboard = async () => {
+    try {
+      for (const item of await navigator.clipboard.read()) {
+        const type = item.types.find((t) => t.startsWith("image/"));
+        if (type) return onFile(new File([await item.getType(type)], shotName(type), { type }));
+      }
+      setMsg("No screenshot copied. Press Win+Shift+S, select the PO, then Paste screenshot.");
+    } catch {
+      setMsg("Click in this box and press Ctrl+V to paste the screenshot.");
+    }
+  };
+  const onPaste = (e: React.ClipboardEvent) => {
+    const f = [...e.clipboardData.files].find((x) => x.type.startsWith("image/"));
+    if (!f || d || busy) return;
+    e.preventDefault();
+    onFile(new File([f], shotName(f.type), { type: f.type }));
+  };
+
   const onFile = async (f: File | undefined) => {
     if (!f) return;
     setMsg("");
-    if (!/pdf$/i.test(f.type || f.name)) return setMsg("The PO must be a PDF.");
-    if (f.size > 3.8e6) return setMsg("PDF is over 3.8 MB.");
+    if (!/pdf$|^image\//i.test(f.type || f.name)) return setMsg("The PO must be a PDF or a screenshot.");
+    if (f.type.startsWith("image/")) f = await shrink(f);
+    if (f.size > 3.8e6) return setMsg("File is over 3.8 MB.");
     const blank: Draft = { file: f, po_no: "", po_date: "", rate: "", currency: "INR", stage, lines: [], readNo: "" };
     if (!hasAi) return setD(blank), setMsg("Reading needs the Gemini key: type the PO no. and price.");
     setBusy(true);
@@ -64,7 +99,7 @@ export function PoBox({ customerId, custPartNo, pos, hasAi, stage }: { customerI
     });
 
   const remove = (p: Po) => {
-    if (!confirm(`Delete PO ${p.po_no} (${dmy(p.po_date) || "no date"}) and its PDF?`)) return;
+    if (!confirm(`Delete PO ${p.po_no} (${dmy(p.po_date) || "no date"}) and its file?`)) return;
     start(async () => {
       await deletePo(p.id);
       router.refresh();
@@ -75,14 +110,14 @@ export function PoBox({ customerId, custPartNo, pos, hasAi, stage }: { customerI
   const lbl = "space-y-1 text-[11px] font-medium text-slate-600";
   const bad = !!d?.readNo && k(d.readNo) !== k(custPartNo);
   return (
-    <div className="space-y-2 text-xs">
+    <div className="space-y-2 text-xs outline-none" tabIndex={-1} onPaste={onPaste}>
       {cur ? (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className={"chip " + STAGE_CHIP[cur.stage]}>{STAGE_LABEL[cur.stage]}</span>
           <span>PO <b className="font-mono">{cur.po_no}</b>{cur.po_date && <span className="text-slate-500"> · {dmy(cur.po_date)}</span>}</span>
           <b className="tabular-nums text-slate-900">{money(cur.rate, cur.currency)}</b>
           {prev && prev.rate !== cur.rate && <span className="text-slate-400">was {money(prev.rate, prev.currency)}</span>}
-          <a className="text-brand-700 underline" href={`/rnd/po/${cur.id}`} target="_blank" rel="noreferrer">View PDF</a>
+          <a className="text-brand-700 underline" href={`/rnd/po/${cur.id}`} target="_blank" rel="noreferrer">View PO</a>
         </div>
       ) : (
         <div className="text-slate-400">No customer PO yet</div>
@@ -91,9 +126,10 @@ export function PoBox({ customerId, custPartNo, pos, hasAi, stage }: { customerI
       {!d && (
         <div className="flex flex-wrap items-center gap-2">
           <label className={"btn cursor-pointer px-2.5 py-1 text-xs " + (busy ? "opacity-60" : "")}>
-            {busy ? "Reading PO…" : cur ? "⟳ Update PO (PDF)" : "+ Add PO (PDF)"}
-            <input type="file" className="hidden" accept="application/pdf,.pdf" disabled={busy} onChange={(ev) => { onFile(ev.target.files?.[0]); ev.target.value = ""; }} />
+            {busy ? "Reading PO…" : cur ? "⟳ Update PO (PDF / image)" : "+ Add PO (PDF / image)"}
+            <input type="file" className="hidden" accept="application/pdf,.pdf,image/*" disabled={busy} onChange={(ev) => { onFile(ev.target.files?.[0]); ev.target.value = ""; }} />
           </label>
+          {!busy && <button type="button" className="btn px-2.5 py-1 text-xs" title="Win+Shift+S to take the screenshot, then click here (or Ctrl+V in this box)" onClick={fromClipboard}>📋 Paste screenshot</button>}
           {pos.length > 0 && <button type="button" className="text-slate-500 hover:underline" onClick={() => setAll(!all)}>{all ? "Hide" : "All POs"} ({pos.length})</button>}
         </div>
       )}
@@ -127,7 +163,7 @@ export function PoBox({ customerId, custPartNo, pos, hasAi, stage }: { customerI
             <button type="button" className="btn-primary px-3 py-1 text-xs" disabled={pending || !d.po_no.trim()} onClick={save}>{pending ? "Saving…" : cur ? "Save as current PO" : "Save PO"}</button>
             <button type="button" className="btn px-3 py-1 text-xs" onClick={() => { setD(null); setMsg(""); }}>Cancel</button>
           </div>
-          {cur && <div className="text-slate-500">The old PO {cur.po_no} stays in All POs with its PDF.</div>}
+          {cur && <div className="text-slate-500">The old PO {cur.po_no} stays in All POs with its file.</div>}
         </div>
       )}
 
@@ -142,7 +178,7 @@ export function PoBox({ customerId, custPartNo, pos, hasAi, stage }: { customerI
                 <td className="px-2 py-1 font-mono">{p.po_no}{i === 0 && <span className="ml-1 font-sans text-sky-700">current</span>}</td>
                 <td className="px-2 py-1 text-slate-500">{dmy(p.po_date)}</td>
                 <td className="px-2 py-1 text-right tabular-nums">{money(p.rate, p.currency)}</td>
-                <td className="px-2 py-1"><a className="text-brand-700 underline" href={`/rnd/po/${p.id}`} target="_blank" rel="noreferrer">PDF</a></td>
+                <td className="px-2 py-1"><a className="text-brand-700 underline" href={`/rnd/po/${p.id}`} target="_blank" rel="noreferrer">{/\.pdf$/i.test(p.file_name ?? ".pdf") ? "PDF" : "Image"}</a></td>
                 <td className="px-2 py-1 text-right"><button type="button" className="text-slate-400 hover:text-rose-600" title="Delete this PO" onClick={() => remove(p)}>✕</button></td>
               </tr>
             ))}
