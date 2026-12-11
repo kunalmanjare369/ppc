@@ -70,3 +70,18 @@ export async function deletePart(id: string) {
   revalidatePath("/", "layout");
   return { ok: true as const, inactive: false };
 }
+
+/** RFG (development) → FG (mass production): the same part gets its FG code; the RFG code is kept as history. */
+export async function moveToFg(id: string, newCode: string) {
+  const sb = await createClient();
+  const code = clean(newCode).toUpperCase();
+  if (!/^FG/.test(code)) return { ok: false as const, error: "The new code must start with FG." };
+  const { data: p } = await sb.from("products").select("code").eq("id", id).maybeSingle();
+  if (!p) return { ok: false as const, error: "Part not found." };
+  const { error } = await sb.from("products").update({
+    code, rfg_code: clean(p.code).toUpperCase(), moved_to_fg_on: new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }),
+  }).eq("id", id);
+  if (error) return { ok: false as const, error: error.message.includes("duplicate") ? `${code} is already used by another part.` : error.message };
+  revalidatePath("/", "layout");
+  return { ok: true as const, code };
+}

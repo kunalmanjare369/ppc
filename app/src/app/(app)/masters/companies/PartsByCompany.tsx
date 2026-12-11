@@ -1,13 +1,14 @@
 "use client";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { editPart, deletePart, type PartEdit } from "./actions";
+import { editPart, deletePart, moveToFg, type PartEdit } from "./actions";
 import { ChildPartsEditor, blankChild, childLines, type ChildRow, type PartLite } from "@/components/ChildPartsEditor";
 import { fgStage } from "@/lib/ebom";
 
 export type Part = {
   id: string; code: string; name: string; customer: string | null; active: boolean; description: string | null;
   mfr_part_no: string | null; supplier: string | null; dev_no: string | null; prod_no: string | null; added_on: string | null; bom: number;
+  rfg_code?: string | null; moved_to_fg_on?: string | null;
 };
 export type Link = { customer_id: string; customer_part_no: string; product_id: string; description: string | null };
 type Row = { key: string; company: string; custNo: string | null; custDesc: string | null; p: Part };
@@ -25,6 +26,16 @@ export function PartsByCompany({ customers, links, parts, bomOf, childParts }: {
   const [ed, setEd] = useState<(Omit<PartEdit, "children"> & { rowKey: string }) | null>(null);
   const [kids, setKids] = useState<ChildRow[]>([]);
   const [msg, setMsg] = useState("");
+  const [mv, setMv] = useState<{ id: string; from: string; name: string; bom: number; code: string } | null>(null);
+  const move = () =>
+    mv &&
+    start(async () => {
+      const res = await moveToFg(mv.id, mv.code);
+      if (!res.ok) return setMsg("Error: " + res.error);
+      setMv(null);
+      setMsg(`${mv.from} moved to mass production as ${res.code}.`);
+      router.refresh();
+    });
   const [pending, start] = useTransition();
   const router = useRouter();
   const open = (r: Row) => {
@@ -206,6 +217,7 @@ export function PartsByCompany({ customers, links, parts, bomOf, childParts }: {
                       </td>
                       <td className="px-3 py-2.5 align-top">
                         <div className="whitespace-nowrap font-mono text-xs font-semibold text-slate-900">{r.p.code}</div>
+                        {r.p.rfg_code && <div className="whitespace-nowrap text-[10px] text-slate-400">was <span className="font-mono">{r.p.rfg_code}</span>{r.p.moved_to_fg_on && ` · moved ${r.p.moved_to_fg_on.split("-").reverse().join(".")}`}</div>}
                         <div className="text-xs text-slate-600">{r.p.name}</div>
                         <div className="mt-0.5 flex gap-1">
                           {st && <span className={`chip text-[10px] ${st === "Development" ? "bg-amber-50 text-amber-800" : "bg-brand-50 text-brand-700"}`}>{st === "Development" ? "RFG · development" : "FG · mass production"}</span>}
@@ -222,6 +234,10 @@ export function PartsByCompany({ customers, links, parts, bomOf, childParts }: {
                       <td className="whitespace-nowrap px-3 py-2.5 align-top text-xs text-slate-500">{r.p.added_on ?? "—"}</td>
                       <td className="px-3 py-2.5 align-top">
                         <div className="flex gap-1.5">
+                          {stageOf(r.p.code) === "rfg" && (
+                            <button className="whitespace-nowrap rounded-xl bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700" disabled={pending} title="RFG material is okay: shift it to FG (mass production)"
+                              onClick={() => setMv({ id: r.p.id, from: r.p.code, name: r.p.name, bom: r.p.bom, code: r.p.code.trim().replace(/^'+/, "").toUpperCase().replace(/^RFG/, "FG") })}>→ Move to FG</button>
+                          )}
                           <button className="btn px-2.5 py-1 text-xs" onClick={() => open(r)}>Edit</button>
                           <button className="btn border-rose-200 px-2.5 py-1 text-xs text-rose-700 hover:bg-rose-50" disabled={pending} onClick={() => remove(r)}>Delete</button>
                         </div>
@@ -235,6 +251,29 @@ export function PartsByCompany({ customers, links, parts, bomOf, childParts }: {
         </div>
       ))}
       {!shown.length && <div className="card p-8 text-center text-sm text-slate-500">No parts match.</div>}
+      {mv && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 p-4" onMouseDown={(e) => e.target === e.currentTarget && setMv(null)}>
+          <div className="w-full max-w-md space-y-3 rounded-2xl bg-white p-5 shadow-2xl">
+            <div className="text-base font-semibold text-slate-900">Move to FG (mass production)?</div>
+            <div className="flex items-center gap-2 text-sm">
+              <span className="chip bg-amber-50 font-mono text-amber-800">{mv.from}</span>
+              <span className="text-slate-400">→</span>
+              <span className="chip bg-emerald-50 font-mono text-emerald-800">{mv.code.trim().toUpperCase() || "FG…"}</span>
+            </div>
+            <div className="text-xs text-slate-600">{mv.name}</div>
+            <label className="block space-y-1 text-xs font-medium text-slate-600">
+              New FG code (SAP code)
+              <input autoFocus className="input w-full font-mono" value={mv.code} onChange={(e) => setMv({ ...mv, code: e.target.value })} onKeyDown={(e) => e.key === "Enter" && move()} />
+            </label>
+            <p className="text-xs text-slate-500">Same part, new code: its BOM ({mv.bom} parts), customer part no., POs, plans and history stay with it. The RFG code is kept as &ldquo;was {mv.from}&rdquo;.</p>
+            {!/^FG/i.test(mv.code.trim()) && <p className="text-xs text-rose-700">The FG code must start with FG.</p>}
+            <div className="flex justify-end gap-2">
+              <button className="btn" onClick={() => setMv(null)}>Cancel</button>
+              <button className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-40" disabled={pending || !/^FG/i.test(mv.code.trim())} onClick={move}>{pending ? "Moving…" : "Yes, move to FG"}</button>
+            </div>
+          </div>
+        </div>
+      )}
       {msg && <button className="fixed bottom-5 right-5 z-50 max-w-sm rounded-xl bg-slate-900 px-4 py-2.5 text-left text-sm text-white shadow-lg" onClick={() => setMsg("")}>{msg}</button>}
     </div>
   );
