@@ -6,7 +6,10 @@ import { saveRows } from "@/app/actions";
 import { readScreenshot } from "../requirements/actions";
 import { saveEbom } from "./actions";
 import { parseEbom, bomLines, fgStage, type Ebom } from "@/lib/ebom";
-import { partKey } from "@/lib/demand";
+import { latestDemand, locationName, partKey } from "@/lib/demand";
+import { ymOf, ymLabel } from "@/lib/mail-schedule";
+import { fmt } from "@/lib/format";
+import { LinkPicker } from "../requirements/RequirementsView";
 import type { DemandData } from "@/lib/data";
 
 export type Fg = { id: string; code: string; name: string; customer: string | null; customer_part_no: string | null; dev_no: string | null; prod_no: string | null; ebom_ref: string | null; bom: number };
@@ -39,7 +42,47 @@ export function RndView({ data, fgs, partCodes, hasAi }: { data: DemandData; fgs
   // customer-wise: grouped by customer, oldest sent first inside each
   const waiting = allWaiting.filter((l) => !cf || l.customer_id === cf).sort((a, b) => byCust(a.customer_id, b.customer_id) || a.rnd_sent_on!.localeCompare(b.rnd_sent_on!));
   const done = allDone.filter((f) => !cf || doneCust(f) === cf).sort((a, b) => byCust(doneCust(a), doneCust(b)) || a.code.localeCompare(b.code));
-  const count = (id: string) => allWaiting.filter((l) => l.customer_id === id).length + allDone.filter((f) => doneCust(f) === id).length;
+
+  // customer parts in schedules with no FG of ours and not yet sent to R&D
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const nowM = ymOf(today);
+  const linkRow = new Map(data.links.map((l) => [l.customer_id + "|" + partKey(l.customer_part_no), l]));
+  const locById = new Map(data.locations.map((l) => [l.id, l]));
+  const demand = useMemo(() => latestDemand(data.schedules, data.lines), [data.schedules, data.lines]);
+  const allNew = useMemo(() => {
+    const m = new Map<string, { customer_id: string; part: string; desc: string; where: Set<string>; need: Map<number, number> }>();
+    for (const d of demand) {
+      const k = d.customer_id + "|" + partKey(d.part);
+      const l = linkRow.get(k);
+      if (l?.product_id || l?.rnd_sent_on) continue;
+      const x = m.get(k) ?? { customer_id: d.customer_id, part: d.part, desc: d.desc, where: new Set<string>(), need: new Map<number, number>() };
+      const loc = locById.get(d.location_id);
+      if (loc) x.where.add(locationName(loc));
+      d.cells.forEach((c, iso) => x.need.set(ymOf(iso), (x.need.get(ymOf(iso)) ?? 0) + c.qty));
+      x.desc ||= d.desc;
+      m.set(k, x);
+    }
+    return [...m.values()];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [demand, data.links, data.locations]);
+  const newParts = allNew.filter((n) => !cf || n.customer_id === cf).sort((a, b) => byCust(a.customer_id, b.customer_id) || a.part.localeCompare(b.part));
+  const firstNeed = (n: (typeof allNew)[number]) => [...n.need].filter(([m, q]) => m >= nowM && q > 0).sort((a, b) => a[0] - b[0])[0];
+
+  const sendRnd = (list: typeof newParts) =>
+    start(async () => {
+      navigator.clipboard?.writeText(["New customer part numbers — please create part no. in our system:", ...list.map((n) => `${custName.get(n.customer_id)} | ${n.part} | ${n.desc} | ${[...n.where].join(", ")}`)].join("\n")).catch(() => {});
+      const r = await saveRows("customer_parts", list.map((n) => ({ customer_id: n.customer_id, customer_part_no: n.part, description: n.desc, rnd_sent_on: today })));
+      setMsg(r.ok ? `${list.length} part${list.length > 1 ? "s" : ""} sent to R&D (list copied for your mail).` : "Error: " + r.error);
+      if (r.ok) router.refresh();
+    });
+  const linkTo = (n: (typeof allNew)[number], product_id: string) =>
+    start(async () => {
+      const r = await saveRows("customer_parts", [{ customer_id: n.customer_id, customer_part_no: n.part, description: n.desc, product_id }]);
+      setMsg(r.ok ? `Linked ${n.part} = ${fgById.get(product_id)?.code}.` : "Error: " + r.error);
+      if (r.ok) router.refresh();
+    });
+
+  const count = (id: string) => allNew.filter((n) => n.customer_id === id).length + allWaiting.filter((l) => l.customer_id === id).length + allDone.filter((f) => doneCust(f) === id).length;
 
   const bom = e && bomLines(e);
   const link = e && data.links.find((l) => partKey(l.customer_part_no) === partKey(form.customerPartNo) && (!form.customer_id || l.customer_id === form.customer_id));
@@ -117,18 +160,67 @@ export function RndView({ data, fgs, partCodes, hasAi }: { data: DemandData; fgs
         <label className="space-y-1 text-xs font-medium text-slate-600">
           Customer
           <select className="input block min-w-64" value={cf} onChange={(x) => setCf(x.target.value)}>
-            <option value="">All customers ({allWaiting.length + allDone.length})</option>
+            <option value="">All customers ({allNew.length + allWaiting.length + allDone.length})</option>
             {data.customers.filter((c) => count(c.id)).map((c) => <option key={c.id} value={c.id}>{c.name} ({count(c.id)})</option>)}
           </select>
         </label>
         {cf && <button className="btn" onClick={() => setCf("")}>Show all</button>}
         <p className="pb-2 text-xs text-slate-500">Lists below are sorted customer-wise.</p>
       </div>
-      <div className="grid gap-3 sm:grid-cols-3">
+      <datalist id="fg-list">
+        {data.products.map((p) => <option key={p.id} value={`${p.code} · ${p.name}`} />)}
+      </datalist>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="card p-4"><div className="text-xs font-medium text-slate-500">New: not sent to R&amp;D</div><div className={`mt-1 text-2xl font-bold ${newParts.length ? "text-rose-600" : "text-slate-900"}`}>{newParts.length}</div></div>
         <div className="card p-4"><div className="text-xs font-medium text-slate-500">With R&amp;D (waiting)</div><div className={`mt-1 text-2xl font-bold ${waiting.length ? "text-sky-700" : "text-slate-900"}`}>{waiting.length}</div></div>
         <div className="card p-4"><div className="text-xs font-medium text-slate-500">In development (RFG)</div><div className="mt-1 text-2xl font-bold text-amber-700">{done.filter((f) => fgStage(f.code) === "Development").length}</div></div>
         <div className="card p-4"><div className="text-xs font-medium text-slate-500">Mass production (FG)</div><div className="mt-1 text-2xl font-bold text-brand-700">{done.filter((f) => fgStage(f.code) === "Mass production").length}</div></div>
       </div>
+
+      {newParts.length > 0 && (
+        <div className="overflow-hidden rounded-2xl border border-rose-200 bg-white shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-rose-50 to-white px-5 py-4">
+            <div className="flex items-center gap-3">
+              <span className="grid h-10 w-10 place-items-center rounded-xl bg-rose-100 text-lg font-bold text-rose-700">{newParts.length}</span>
+              <div>
+                <div className="font-semibold text-rose-900">Customer part{newParts.length > 1 ? "s" : ""} not in our system</div>
+                <div className="text-xs text-rose-700/80">From customer schedules. New part: send to R&amp;D. Already exists under another number? Link it on the right.</div>
+              </div>
+            </div>
+            <button className="btn-primary" disabled={pending} onClick={() => sendRnd(newParts)}>Send all {newParts.length} to R&amp;D (copy list)</button>
+          </div>
+          <div className="max-h-[32rem] divide-y divide-rose-100 overflow-auto">
+            {newParts.map((n, i) => {
+              const need = firstNeed(n);
+              return (
+                <div key={n.customer_id + n.part}>
+                  {!cf && (i === 0 || newParts[i - 1].customer_id !== n.customer_id) && <div className="bg-rose-50/60 px-5 py-1.5 text-xs font-semibold uppercase tracking-wide text-rose-800">{custName.get(n.customer_id)} · {newParts.filter((x) => x.customer_id === n.customer_id).length}</div>}
+                  <div className="flex flex-wrap items-center gap-x-6 gap-y-3 px-5 py-3.5">
+                    <div className="min-w-60 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="whitespace-nowrap rounded-lg bg-rose-50 px-2 py-1 font-mono text-sm font-semibold text-rose-700 ring-1 ring-rose-200">{n.part}</span>
+                        <span className="text-sm font-medium text-slate-800">{custName.get(n.customer_id)}</span>
+                      </div>
+                      <div className="mt-1.5 text-sm text-slate-700">{n.desc || <span className="text-slate-400">No description in the mail</span>}</div>
+                      <div className="mt-1 text-xs text-slate-500">
+                        Delivered to {[...n.where].join(", ")}
+                        {need && <> · <b className="text-slate-700">{fmt(need[1])}</b> needed in {ymLabel(need[0])}</>}
+                      </div>
+                    </div>
+                    <div className="flex w-full flex-wrap items-end gap-3 sm:w-auto">
+                      <button className="btn border-sky-300 text-sky-800" disabled={pending} onClick={() => sendRnd([n])}>Send to R&amp;D</button>
+                      <div>
+                        <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-slate-400">Already exists? Link to our part</div>
+                        <LinkPicker products={data.products} onPick={(id) => linkTo(n, id)} />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* upload */}
       <div className="card space-y-4 p-5">

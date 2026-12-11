@@ -22,7 +22,7 @@ function Kpi({ label, value, tone, sub }: { label: string; value: string | numbe
 }
 
 /** Type part of our code or name, pick from the list, press Link. */
-function LinkPicker({ products, onPick }: { products: DemandData["products"]; onPick: (id: string) => void }) {
+export function LinkPicker({ products, onPick }: { products: DemandData["products"]; onPick: (id: string) => void }) {
   const [v, setV] = useState("");
   const label = (p: DemandData["products"][number]) => `${p.code} · ${p.name}`;
   const hit = products.find((p) => label(p) === v);
@@ -43,7 +43,6 @@ export function RequirementsView({ data, plans }: { data: DemandData; plans: Pla
   const [onlyNew, setOnlyNew] = useState(false);
   const [planId, setPlanId] = useState(plans[0]?.id ?? "");
   const [msg, setMsg] = useState("");
-  const [copied, setCopied] = useState(false);
 
   const custName = new Map(data.customers.map((c) => [c.id, c.name]));
   const locById = new Map(data.locations.map((l) => [l.id, l]));
@@ -120,18 +119,6 @@ export function RequirementsView({ data, plans }: { data: DemandData; plans: Pla
     .filter((m) => (!cust || m.customer_id === cust) && (!ql || [m.customer_part_no, m.description, fg.get(m.product_id ?? "")?.code, fg.get(m.product_id ?? "")?.name].some((x) => x?.toLowerCase().includes(ql))))
     .sort((a, b) => Number(!!a.product_id) - Number(!!b.product_id) || (custName.get(a.customer_id) ?? "").localeCompare(custName.get(b.customer_id) ?? "") || a.customer_part_no.localeCompare(b.customer_part_no));
 
-  const copyNew = () => {
-    const txt = ["New customer part numbers — please create part no. in our system:", ...uniqNew.map((d) => `${custName.get(d.customer_id)} | ${d.part} | ${d.desc} | ${locationName(locById.get(d.location_id) ?? { city: "", plant: "" })}`)].join("\n");
-    navigator.clipboard.writeText(txt).then(() => setCopied(true));
-    // copied = sent: they now wait on the R&D page until the EBOM comes back
-    const unsent = uniqNew.filter((d) => !linkRow.get(d.customer_id + "|" + partKey(d.part))?.rnd_sent_on);
-    if (unsent.length)
-      start(async () => {
-        const r = await saveRows("customer_parts", unsent.map((d) => ({ customer_id: d.customer_id, customer_part_no: d.part, description: d.desc, rnd_sent_on: today })));
-        setMsg(r.ok ? `Copied. ${unsent.length} new part${unsent.length > 1 ? "s" : ""} sent to R&D today: see the R&D page.` : "Error: " + r.error);
-        if (r.ok) router.refresh();
-      });
-  };
   const linkTo = (customer_id: string, customer_part_no: string, description: string, product_id: string) =>
     start(async () => {
       const r = await saveRows("customer_parts", [{ customer_id, customer_part_no, description, product_id }]);
@@ -194,54 +181,10 @@ export function RequirementsView({ data, plans }: { data: DemandData; plans: Pla
         <Kpi label="Delivery locations" value={data.locations.filter((l) => (!cust || l.customer_id === cust) && (!loc || l.id === loc)).length} tone="text-sky-700" />
         <Kpi label="Part nos. in demand" value={new Set(scoped.map((d) => d.customer_id + partKey(d.part))).size} tone="text-violet-700" />
         <Kpi label={`Total qty ${months[0] ? ymLabel(ymOf(months[0])) : ""}`} value={fmt(firstMonthTotal)} tone="text-brand-700" sub={cust ? (loc ? locationName(locById.get(loc)!) : "all its locations") : "all customers, all locations"} />
-        <Kpi label="New parts (tell R&D)" value={uniqNew.length} tone={uniqNew.length ? "text-rose-600" : "text-slate-900"} />
+        <Link href="/rnd" className="rounded-2xl transition hover:ring-2 hover:ring-rose-200">
+          <Kpi label="New parts → R&D page" value={uniqNew.length} tone={uniqNew.length ? "text-rose-600" : "text-slate-900"} sub={uniqNew.length ? "Open R&D to send or link them" : undefined} />
+        </Link>
       </div>
-
-      {uniqNew.length > 0 && (
-        <div className="overflow-hidden rounded-2xl border border-rose-200 bg-white shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-rose-50 to-white px-5 py-4">
-            <div className="flex items-center gap-3">
-              <span className="grid h-10 w-10 place-items-center rounded-xl bg-rose-100 text-lg font-bold text-rose-700">{uniqNew.length}</span>
-              <div>
-                <div className="font-semibold text-rose-900">Customer part{uniqNew.length > 1 ? "s" : ""} not in our system</div>
-                <div className="text-xs text-rose-700/80">New part: ask R&amp;D to create it. Already exists under another number? Link it on the right.</div>
-              </div>
-            </div>
-            <button className="btn" onClick={copyNew}>{copied ? "Copied ✓" : "Send to R&D (copy list)"}</button>
-          </div>
-          <div className="max-h-96 divide-y divide-rose-100 overflow-auto">
-            {uniqNew.map((d) => {
-              const same = newParts.filter((x) => x.customer_id === d.customer_id && partKey(x.part) === partKey(d.part));
-              const where = [...new Set(same.map((x) => locById.get(x.location_id)).filter(Boolean).map((l) => locationName(l!)))];
-              const qty = same.reduce((s, x) => s + (x.cells.get(months[0])?.qty ?? 0), 0);
-              return (
-                <div key={d.customer_id + d.part} className="flex flex-wrap items-center gap-x-6 gap-y-3 px-5 py-3.5">
-                  <div className="min-w-60 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="whitespace-nowrap rounded-lg bg-rose-50 px-2 py-1 font-mono text-sm font-semibold text-rose-700 ring-1 ring-rose-200">{d.part}</span>
-                      <span className="text-sm font-medium text-slate-800">{custName.get(d.customer_id)}</span>
-                      {linkRow.get(d.customer_id + "|" + partKey(d.part))?.rnd_sent_on ? (
-                        <Link href="/rnd" className="chip bg-sky-50 text-sky-700 hover:underline">With R&amp;D since {linkRow.get(d.customer_id + "|" + partKey(d.part))!.rnd_sent_on}</Link>
-                      ) : (
-                        <span className="chip bg-amber-50 text-amber-800">Not sent to R&amp;D</span>
-                      )}
-                    </div>
-                    <div className="mt-1.5 text-sm text-slate-700">{d.desc || <span className="text-slate-400">No description in the mail</span>}</div>
-                    <div className="mt-1 text-xs text-slate-500">
-                      Delivered to {where.join(", ")}
-                      {months[0] && <> · <b className="text-slate-700">{fmt(qty)}</b> in {ymLabel(ymOf(months[0]))}</>}
-                    </div>
-                  </div>
-                  <div className="w-full sm:w-auto">
-                    <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-slate-400">Already exists? Link to our part</div>
-                    <LinkPicker products={data.products} onPick={(id) => linkTo(d.customer_id, d.part, d.desc, id)} />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
 
       <div className="card space-y-3 p-0">
         <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 p-4">
