@@ -4,8 +4,8 @@
 
 export type Customer = { id: string; name: string; mail_domains: string | null; notes: string | null };
 export type CustLocation = { id: string; customer_id: string; city: string; state: string | null; plant: string | null; ship_to: string | null; address: string | null; gstin: string | null };
-export type CustPart = { customer_id: string; customer_part_no: string; product_id: string | null; description: string | null };
-export type Schedule = { id: string; customer_id: string; received_on: string; subject: string | null; created_at: string };
+export type CustPart = { customer_id: string; customer_part_no: string; product_id: string | null; description: string | null; rnd_sent_on?: string | null };
+export type Schedule = { id: string; customer_id: string; received_on: string; subject: string | null; created_at: string; kind?: "schedule" | "trial" };
 export type ScheduleLine = { schedule_id: string; location_id: string; customer_part_no: string; description: string | null; month: string; qty: number; firm: boolean; cutoff: boolean };
 
 export type Cell = { qty: number; firm: boolean; cutoff: boolean; prev: number | null };
@@ -15,7 +15,8 @@ export const partKey = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
 export const locationName = (l: Pick<CustLocation, "city" | "plant">) => [l.plant, l.city].filter(Boolean).join(", ");
 
 export function latestDemand(schedules: Schedule[], lines: ScheduleLine[]): DemandRow[] {
-  const order = [...schedules].sort((a, b) => (a.received_on + a.created_at).localeCompare(b.received_on + b.created_at));
+  // trial parts (from marketing) are planned apart: never in the regular demand
+  const order = schedules.filter((s) => s.kind !== "trial").sort((a, b) => (a.received_on + a.created_at).localeCompare(b.received_on + b.created_at));
   const byId = new Map(order.map((s, i) => [s.id, { s, i }]));
   const sorted = lines.filter((l) => byId.has(l.schedule_id)).sort((a, b) => byId.get(a.schedule_id)!.i - byId.get(b.schedule_id)!.i);
   const out = new Map<string, DemandRow>();

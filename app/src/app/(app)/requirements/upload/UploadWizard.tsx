@@ -13,6 +13,7 @@ import { fmt } from "@/lib/format";
 import { LocationForm, LocationCard, blankLoc, type LocDraft } from "../../customers/CustomersEditor";
 
 type Found = { name: string; t: ReqTable };
+type TrialRow = { part: string; desc: string; qty: string; month: string }; // month "YYYY-MM"
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 const has = (hay: string, needle: string | null) => !!needle && needle.trim().length >= 3 && hay.toLowerCase().includes(needle.trim().toLowerCase());
 
@@ -36,7 +37,7 @@ function Step({ n, title, children, done }: { n: number; title: string; children
   );
 }
 
-export function UploadWizard({ data, hasAi, initialCustomer = "" }: { data: DemandData; hasAi: boolean; initialCustomer?: string }) {
+export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = "schedule" }: { data: DemandData; hasAi: boolean; initialCustomer?: string; initialKind?: "schedule" | "trial" }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [text, setText] = useState("");
@@ -52,12 +53,36 @@ export function UploadWizard({ data, hasAi, initialCustomer = "" }: { data: Dema
   const [pick, setPick] = useState<Record<number, string>>({});
   const [received, setReceived] = useState("");
   const [msg, setMsg] = useState("");
+  const [kind, setKind] = useState(initialKind);
+  const [trialRows, setTrialRows] = useState<TrialRow[] | null>(null); // null = taken from the mail
+  const trial = kind === "trial";
 
   const meta = useMemo(() => mailMeta(text), [text]);
   const ref = ymOf(meta.sent ?? today());
-  const textTable = useMemo(() => (found || !text.trim() ? null : parseText(text, ref)), [found, text, ref]);
+  const textTable = useMemo(() => (found || !text.trim() ? null : parseText(text, ref, trial)), [found, text, ref, trial]);
   const tables: Found[] = found ?? (textTable ? [{ name: "Pasted text", t: textTable }] : []);
-  const t = tables[Math.min(ti, tables.length - 1)]?.t ?? null;
+  const parsed = tables[Math.min(ti, tables.length - 1)]?.t ?? null;
+
+  // trial: an editable part list (from the mail, or typed), one needed-by month per part
+  const trialList: TrialRow[] =
+    trialRows ??
+    (parsed?.rows ?? []).map((r) => {
+      const j = Math.max(0, r.qty.findIndex((q) => q != null && q > 0));
+      return { part: r.part, desc: r.desc, qty: String(r.qty[j] ?? ""), month: ymIso(parsed!.months[j]).slice(0, 7) };
+    });
+  const setTrial = (i: number, patch: Partial<TrialRow>) => setTrialRows(trialList.map((r, k) => (k === i ? { ...r, ...patch } : r)));
+  const trialTable = useMemo((): ReqTable | null => {
+    const ok = trialList.filter((r) => r.part.trim() && Number(r.qty) > 0 && r.month);
+    if (!ok.length) return null;
+    const months = [...new Set(ok.map((r) => ymOf(r.month + "-01")))].sort((a, b) => a - b);
+    return {
+      months,
+      labels: months.map(ymLabel),
+      warnings: [],
+      rows: ok.map((r) => ({ part: r.part.trim(), desc: r.desc.trim(), plant: "", qty: months.map((m) => (m === ymOf(r.month + "-01") ? Number(r.qty) : null)), cutoff: months.map(() => false) })),
+    };
+  }, [trialList]);
+  const t = trial ? trialTable : parsed;
 
   const autoCust = data.customers.find((c) => (c.mail_domains ?? "").toLowerCase().split(/[,;\s]+/).filter(Boolean).some((d) => meta.domains.includes(d)));
   const cid = custId || autoCust?.id || "";
@@ -87,7 +112,7 @@ export function UploadWizard({ data, hasAi, initialCustomer = "" }: { data: Dema
 
   // ---------- reading the input ----------
   const takeGrids = (grids: unknown[][][], names: string[], r: number) => {
-    const list = grids.map((g, i) => ({ name: names[i], t: parseGrid(g, r) })).filter((x): x is Found => !!x.t && x.t.rows.length > 0);
+    const list = grids.map((g, i) => ({ name: names[i], t: parseGrid(g, r, trial) })).filter((x): x is Found => !!x.t && x.t.rows.length > 0);
     setFound(list.length ? list : null);
     setTi(0);
     setPick({});
@@ -98,6 +123,7 @@ export function UploadWizard({ data, hasAi, initialCustomer = "" }: { data: Dema
     const plain = e.clipboardData.getData("text/plain");
     setFound(null);
     setPick({});
+    setTrialRows(null);
     if (!html.includes("<table")) return; // plain text: the textarea takes it
     const grids = htmlGrids(html);
     takeGrids(grids, grids.map((_, i) => `Table ${i + 1}`), ymOf(mailMeta(plain).sent ?? today()));
@@ -107,6 +133,7 @@ export function UploadWizard({ data, hasAi, initialCustomer = "" }: { data: Dema
     setErr("");
     setFound(null);
     setPick({});
+    setTrialRows(null);
     try {
       if (/\.(xlsx|xlsm)$/i.test(f.name)) {
         setBusy("Reading Excel…");
@@ -174,9 +201,9 @@ export function UploadWizard({ data, hasAi, initialCustomer = "" }: { data: Dema
         });
       const seen = new Set<string>();
       const linkRows = rowInfo.filter((x) => !seen.has(x.r.part) && seen.add(x.r.part)).map((x) => ({ customer_part_no: x.r.part, product_id: x.chosen || null, description: x.r.desc }));
-      const res = await saveSchedule({ customer_id: cid, received_on: received || meta.sent || today(), subject: meta.subject, lines: [...lines.values()], links: linkRows });
+      const res = await saveSchedule({ customer_id: cid, received_on: received || meta.sent || today(), subject: meta.subject, kind, lines: [...lines.values()], links: linkRows });
       if (!res.ok) return setMsg("Error: " + res.error);
-      router.push("/requirements?saved=1");
+      router.push(trial ? "/requirements?saved=trial#trials" : "/requirements?saved=1");
     });
 
   const step1 = !!t;
@@ -185,7 +212,27 @@ export function UploadWizard({ data, hasAi, initialCustomer = "" }: { data: Dema
 
   return (
     <div className="space-y-4">
-      <Step n={1} title="Paste the mail or upload the file" done={step1}>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {([
+          ["schedule", "Regular schedule", "Customer's monthly requirement and forecast. Goes into totals and the plan."],
+          ["trial", "Trial / new part", "From marketing: trial parts the customer wants. Part no. goes to R&D; kept apart from the plan."],
+        ] as const).map(([k, title, sub]) => (
+          <button
+            key={k}
+            onClick={() => { setKind(k); setTrialRows(null); setPick({}); }}
+            className={`rounded-2xl border-2 p-4 text-left transition ${kind === k ? (k === "trial" ? "border-amber-400 bg-amber-50" : "border-brand-600 bg-brand-50") : "border-slate-200 bg-white hover:border-slate-300"}`}
+          >
+            <div className="flex items-center gap-2">
+              <span className={`grid h-5 w-5 place-items-center rounded-full border-2 ${kind === k ? (k === "trial" ? "border-amber-500 bg-amber-500" : "border-brand-700 bg-brand-700") : "border-slate-300"}`}>{kind === k && <span className="h-1.5 w-1.5 rounded-full bg-white" />}</span>
+              <span className="font-semibold text-slate-900">{title}</span>
+              {k === "trial" && <span className="chip bg-amber-100 text-amber-800">TRIAL</span>}
+            </div>
+            <p className="mt-1 pl-7 text-xs text-slate-600">{sub}</p>
+          </button>
+        ))}
+      </div>
+
+      <Step n={1} title={trial ? "Paste the marketing mail, or type the trial parts" : "Paste the mail or upload the file"} done={step1}>
         <textarea
           className="input h-40 w-full font-mono text-xs"
           placeholder={"Open the customer's mail, select all (Ctrl+A), copy (Ctrl+C) and paste here (Ctrl+V).\nThe whole thread is fine: the latest table is read first."}
@@ -202,11 +249,11 @@ export function UploadWizard({ data, hasAi, initialCustomer = "" }: { data: Dema
             <input type="file" className="hidden" accept=".xlsx,.xlsm,.csv,.txt,.eml,image/*,application/pdf" onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ""; }} />
           </label>
           <span className="text-xs text-slate-500">Excel · CSV · text · {hasAi ? "screenshot / photo / PDF (read by AI)" : "screenshots need the AI key"}</span>
-          {(text || found) && <button className="ml-auto text-xs text-slate-500 hover:underline" onClick={() => { setText(""); setFound(null); setErr(""); setPick({}); }}>Clear</button>}
+          {(text || found) && <button className="ml-auto text-xs text-slate-500 hover:underline" onClick={() => { setText(""); setFound(null); setErr(""); setPick({}); setTrialRows(null); }}>Clear</button>}
         </div>
         {busy && <p className="text-sm text-brand-700">{busy}</p>}
         {err && <p className="text-sm text-red-600">{err}</p>}
-        {text.trim() && !busy && !t && !err && <p className="text-sm text-amber-700">No schedule table found yet. It needs a part-number column (Part No / Item Code) and month columns (Dec&apos;26, Jan-27…).</p>}
+        {!trial && text.trim() && !busy && !t && !err && <p className="text-sm text-amber-700">No schedule table found yet. It needs a part-number column (Part No / Item Code) and month columns (Dec&apos;26, Jan-27…).</p>}
         {tables.length > 1 && (
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <span className="text-slate-500">Tables found:</span>
@@ -216,6 +263,33 @@ export function UploadWizard({ data, hasAi, initialCustomer = "" }: { data: Dema
               </button>
             ))}
             <span className="text-xs text-slate-400">The first one is the latest mail.</span>
+          </div>
+        )}
+        {trial && (
+          <div className="space-y-2 rounded-2xl border border-amber-200 bg-amber-50/50 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-sm font-semibold text-amber-900">Trial parts {trialList.length > 0 && <span className="font-normal text-amber-700">({trialList.length})</span>}</div>
+              <span className="text-xs text-amber-800/80">{parsed ? "Filled from the mail. Fix anything here." : "No table read from the mail: type the parts."}</span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="text-left text-[11px] uppercase tracking-wide text-amber-800/70">
+                  <tr><th className="p-1">Customer part no. *</th><th className="p-1">Description</th><th className="p-1">Trial qty *</th><th className="p-1">Needed by *</th><th /></tr>
+                </thead>
+                <tbody>
+                  {trialList.map((r, i) => (
+                    <tr key={i}>
+                      <td className="p-1"><input className="input w-44 py-1.5 font-mono text-xs" value={r.part} onChange={(e) => setTrial(i, { part: e.target.value })} /></td>
+                      <td className="p-1"><input className="input w-full min-w-56 py-1.5 text-xs" value={r.desc} onChange={(e) => setTrial(i, { desc: e.target.value })} /></td>
+                      <td className="p-1"><input className="input w-24 py-1.5 text-right text-xs" inputMode="numeric" value={r.qty} onChange={(e) => setTrial(i, { qty: e.target.value.replace(/[^\d]/g, "") })} /></td>
+                      <td className="p-1"><input type="month" className="input py-1.5 text-xs" value={r.month} onChange={(e) => setTrial(i, { month: e.target.value })} /></td>
+                      <td className="p-1 text-right"><button className="text-xs text-red-600 hover:underline" onClick={() => setTrialRows(trialList.filter((_, k) => k !== i))}>Remove</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <button className="btn py-1.5 text-xs" onClick={() => setTrialRows([...trialList, { part: "", desc: "", qty: "", month: ymIso(ymOf(today())).slice(0, 7) }])}>+ Add trial part</button>
           </div>
         )}
         {(meta.subject || meta.domains.length > 0) && (
@@ -297,7 +371,7 @@ export function UploadWizard({ data, hasAi, initialCustomer = "" }: { data: Dema
       )}
 
       {t && step3 && (
-        <Step n={4} title="Check and confirm">
+        <Step n={4} title={trial ? "Check and confirm the trial" : "Check and confirm"}>
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <span className="chip bg-slate-100 text-slate-700">{t.rows.length} parts</span>
             <span className="chip bg-brand-50 text-brand-700">{rowInfo.filter((x) => x.state === "linked").length} linked</span>
@@ -321,7 +395,7 @@ export function UploadWizard({ data, hasAi, initialCustomer = "" }: { data: Dema
                   {t.months.map((m, j) => (
                     <th key={m} className="whitespace-nowrap p-2 text-right">
                       {ymLabel(m)}
-                      <div className="font-normal text-[10px] text-slate-400">{j === 0 ? "firm" : "tentative"}</div>
+                      <div className="font-normal text-[10px] text-slate-400">{trial ? "needed by" : j === 0 ? "firm" : "tentative"}</div>
                     </th>
                   ))}
                 </tr>
@@ -350,7 +424,7 @@ export function UploadWizard({ data, hasAi, initialCustomer = "" }: { data: Dema
                     {t.months.map((m, j) => {
                       const q = r.qty[j];
                       const before = now.get(locFor(r.plant) + "|" + partKey(r.part) + "|" + ymIso(m));
-                      const d = q != null && before != null ? q - before : 0;
+                      const d = !trial && q != null && before != null ? q - before : 0;
                       return (
                         <td key={m} className={`p-2 text-right tabular-nums ${j === 0 ? "font-semibold" : ""}`}>
                           {r.cutoff[j] ? <span className="chip bg-slate-100 text-slate-600">Cutoff</span> : q == null ? <span className="text-slate-300">–</span> : fmt(q)}
@@ -364,7 +438,7 @@ export function UploadWizard({ data, hasAi, initialCustomer = "" }: { data: Dema
             </table>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <button className="btn-primary" disabled={pending} onClick={confirmSave}>{pending ? "Saving…" : "Confirm and save requirement"}</button>
+            <button className="btn-primary" disabled={pending} onClick={confirmSave}>{pending ? "Saving…" : trial ? "Confirm and save trial" : "Confirm and save requirement"}</button>
             <span className="text-xs text-slate-500">
               {cust?.name} → {plants.map((p) => locs.find((l) => l.id === locFor(p))).filter(Boolean).map((l) => locationName(l!)).join(", ")}
             </span>

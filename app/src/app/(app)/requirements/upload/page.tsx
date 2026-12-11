@@ -10,7 +10,7 @@ export default async function UploadSchedule({ searchParams }: PageProps<"/requi
         <h1 className="h1">Upload customer schedule</h1>
         <p className="muted mt-1">Paste the mail (Gmail / Outlook / Word), or upload Excel, CSV, a screenshot or a PDF. Then confirm who sent it and where it is delivered.</p>
       </div>
-      <UploadWizard data={d} hasAi={!!process.env.GEMINI_API_KEY} initialCustomer={typeof c === "string" ? c : ""} />
+      <UploadWizard data={d} hasAi={!!process.env.GEMINI_API_KEY} initialCustomer={typeof c === "string" ? c : ""} initialKind={(await searchParams).kind === "trial" ? "trial" : "schedule"} />
     </div>
   );
 }

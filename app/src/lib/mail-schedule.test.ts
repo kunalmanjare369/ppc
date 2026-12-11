@@ -114,3 +114,12 @@ test("mail header: sender domains, subject, date", () => {
   assert.equal(m.subject, "Reg - Napino Monthly Schedule Volume Details for Dec 2026");
   assert.equal(m.sent, "2026-11-30");
 });
+
+test("trial mail from marketing: Qty column, no months (only in trial mode)", () => {
+  const mail = "Dear PPC,\n\nPlease make trial parts for TM.\n\n" + cells(["Part No", "Description", "Trial Qty"]) + cells(["E7TV-20011", "VENT SWITCH RH NEW", 50]) + cells(["E7TV-20012", "VENT SWITCH LH NEW", 50]) + "Regards";
+  assert.equal(parseText(mail, REF), null);
+  const t = parseText(mail, REF, true)!;
+  assert.deepEqual(iso(t.months), ["2026-12-01"]);
+  assert.deepEqual(t.rows.map((r) => [r.part, r.desc, r.qty]), [["E7TV-20011", "VENT SWITCH RH NEW", [50]], ["E7TV-20012", "VENT SWITCH LH NEW", [50]]]);
+  assert.deepEqual(parseText("Part No\tDescription\tQty\nX9-1\tTrial\t20\n", REF, true)!.rows[0].qty, [20]);
+});

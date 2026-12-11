@@ -14,6 +14,7 @@ const STOP_RE = /^(thanks|thank you|regards|best regards|warm regards|from:|sent
 const ZERO_WORDS = /^(cut\s*-?\s*off|nil|na|n\/a|-+|–|0|stop|discontinued|no\s*req\.?|no\s*schedule)$/i;
 const PART_HDR = /^(part|item|material|prat|cust(omer)?\.?\s*part|sap\s*part)/i; // "Prat Number" is a real typo in a mail
 const HEAD_START = /^(part|item|material|prat|cust(omer)?\.?\s*part|sap\s*part|sr\b|s\.?\s*no)/i;
+const QTY_HDR = /^(trial\s*)?(qty|quantity|req(uirement)?\.?\s*qty|nos\.?)\b/i; // trial mails: one quantity, no months
 const TRAIL_HDR = /^(supplier|vendor|remarks?|uom|unit|plant|location)$/i;
 
 export type ReqRow = { part: string; desc: string; plant: string; qty: (number | null)[]; cutoff: boolean[] };
@@ -61,7 +62,8 @@ function resolveMonths(labels: string[], ref: number, warnings: string[]): numbe
 }
 
 /** Rows of cells -> the schedule. ref = month number used to place labels without a year. */
-export function parseGrid(grid: unknown[][], ref: number): ReqTable | null {
+/** qtyOnly (trial mails): with no month columns, a single "Qty" column is read as the month ref. */
+export function parseGrid(grid: unknown[][], ref: number, qtyOnly = false): ReqTable | null {
   const g = grid.map((r) => r.map(clean));
   for (let r = 0; r < g.length; r++) {
     const row = g[r];
@@ -69,16 +71,17 @@ export function parseGrid(grid: unknown[][], ref: number): ReqTable | null {
     if (pc < 0) continue;
     // months on the heading row, or on the row above it (Excel: "December-2026" over Requirement | Commitment | ...)
     const mrow = row.some(isMonthCell) ? r : r > 0 && g[r - 1].some(isMonthCell) ? r - 1 : -1;
-    if (mrow < 0) continue;
-    const starts = g[mrow].map((c, i) => (isMonthCell(c) ? i : -1)).filter((i) => i >= 0);
+    const qc = qtyOnly && mrow < 0 ? row.findIndex((c, i) => i !== pc && QTY_HDR.test(c)) : -1;
+    if (mrow < 0 && qc < 0) continue;
+    const starts = qc >= 0 ? [qc] : g[mrow].map((c, i) => (isMonthCell(c) ? i : -1)).filter((i) => i >= 0);
     const cols = starts.map((c, j) => {
-      if (mrow === r) return c;
+      if (qc >= 0 || mrow === r) return c;
       for (let i = c; i < (starts[j + 1] ?? row.length); i++) if (/req|sched|qty|demand|plan|forecast/i.test(row[i] ?? "")) return i;
       return c;
     });
-    const labels = starts.map((c) => g[mrow][c]);
+    const labels = starts.map((c) => (qc >= 0 ? row : g[mrow])[c]);
     const warnings: string[] = [];
-    const months = resolveMonths(labels, ref, warnings);
+    const months = qc >= 0 ? [ref] : resolveMonths(labels, ref, warnings);
     const plants = row.map((c, i) => [c, i] as const).filter(([c]) => /plant|location|ship\s*to|deliver|consignee|destination/i.test(c));
     const plantCol = (plants.find(([c]) => /name/i.test(c)) ?? plants[0])?.[1] ?? -1;
     const descCol = [/desc/i, /name|project|model/i].map((re) => row.findIndex((c, i) => i !== pc && i !== plantCol && !/vendor|supplier/i.test(c) && re.test(c))).find((i) => i >= 0) ?? -1;
@@ -109,14 +112,15 @@ export function parseGrid(grid: unknown[][], ref: number): ReqTable | null {
 }
 
 /** Outlook's one-cell-per-line copy -> rows, using the heading width. */
-function oneCellGrid(text: string): { rows: string[][]; warn?: string } | null {
+function oneCellGrid(text: string, qtyOnly: boolean): { rows: string[][]; warn?: string } | null {
   const cells = text.split(/\r?\n/).map(clean).filter(Boolean);
-  const h = cells.findIndex((c, k) => c.length <= 25 && HEAD_START.test(c) && cells.slice(k, k + 12).some(isMonthCell));
+  const isCol = (c: string) => isMonthCell(c) || (qtyOnly && QTY_HDR.test(c));
+  const h = cells.findIndex((c, k) => c.length <= 25 && HEAD_START.test(c) && cells.slice(k, k + 12).some(isCol));
   if (h < 0) return null;
   let k = h;
   let seen = false;
-  while (k < cells.length && (!seen || isMonthCell(cells[k]) || TRAIL_HDR.test(cells[k]))) {
-    if (isMonthCell(cells[k])) seen = true;
+  while (k < cells.length && (!seen || isCol(cells[k]) || TRAIL_HDR.test(cells[k]))) {
+    if (isCol(cells[k])) seen = true;
     k++;
   }
   const header = cells.slice(h, k);
@@ -124,7 +128,7 @@ function oneCellGrid(text: string): { rows: string[][]; warn?: string } | null {
   const stop = cells.findIndex((c, i) => i >= k && (STOP_RE.test(c) || (c.length > 25 && /:\s*$/.test(c)) || (c.length <= 25 && HEAD_START.test(c) && /desc|name|project|item|qty/i.test(cells[i + 1] ?? ""))));
   const data = cells.slice(k, stop < 0 ? cells.length : stop);
   const w = header.length;
-  const monthCols = header.map((c, i) => (isMonthCell(c) ? i : -1)).filter((i) => i >= 0);
+  const monthCols = header.map((c, i) => (isCol(c) ? i : -1)).filter((i) => i >= 0);
   let body: string[][] = [];
   for (let i = 0; i < data.length; i += w) body.push(data.slice(i, i + w));
   if (!body.some((r) => r.length < w || monthCols.some((c) => !isQty(r[c])))) return { rows: [header, ...body] };
@@ -150,12 +154,12 @@ function oneCellGrid(text: string): { rows: string[][]; warn?: string } | null {
 }
 
 /** Pasted text (mail body, Excel / Word copy) -> the schedule, or null when no table heading is found. */
-export function parseText(text: string, ref: number): ReqTable | null {
+export function parseText(text: string, ref: number, qtyOnly = false): ReqTable | null {
   const lines = text.split(/\r?\n/);
-  if (lines.filter((l) => l.includes("\t")).length >= 2) return parseGrid(lines.map((l) => l.split("\t")), ref);
-  const g = oneCellGrid(text);
+  if (lines.filter((l) => l.includes("\t")).length >= 2) return parseGrid(lines.map((l) => l.split("\t")), ref, qtyOnly);
+  const g = oneCellGrid(text, qtyOnly);
   if (!g) return null;
-  const t = parseGrid(g.rows, ref);
+  const t = parseGrid(g.rows, ref, qtyOnly);
   if (t && g.warn) t.warnings.unshift(g.warn);
   return t;
 }

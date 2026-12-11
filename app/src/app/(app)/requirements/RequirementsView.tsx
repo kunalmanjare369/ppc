@@ -86,6 +86,31 @@ export function RequirementsView({ data, plans }: { data: DemandData; plans: Pla
   }
   const fgRows = [...byFg].filter(([, r]) => r.some(Boolean)).sort((a, b) => (fg.get(a[0])?.code ?? "").localeCompare(fg.get(b[0])?.code ?? ""));
 
+  // trial parts from marketing: listed apart, with where each stands with R&D
+  const trialIds = new Set(data.schedules.filter((x) => x.kind === "trial").map((x) => x.id));
+  const schedById = new Map(data.schedules.map((x) => [x.id, x]));
+  const linkRow = new Map(data.links.map((l) => [l.customer_id + "|" + partKey(l.customer_part_no), l]));
+  const trials = data.lines
+    .filter((l) => trialIds.has(l.schedule_id))
+    .map((l) => ({ ...l, sched: schedById.get(l.schedule_id)! }))
+    .filter((l) => (!cust || l.sched.customer_id === cust) && (!loc || l.location_id === loc))
+    .sort((a, b) => b.sched.received_on.localeCompare(a.sched.received_on) || a.customer_part_no.localeCompare(b.customer_part_no));
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const waitingRnd = trials.filter((l) => { const k = linkRow.get(l.sched.customer_id + "|" + partKey(l.customer_part_no)); return !k?.product_id && !k?.rnd_sent_on; });
+  const copyTrials = () => {
+    const list = trials.filter((l) => !linkRow.get(l.sched.customer_id + "|" + partKey(l.customer_part_no))?.product_id);
+    const txt = ["Trial parts — please create our part numbers:", ...list.map((l) => `${custName.get(l.sched.customer_id)} | ${l.customer_part_no} | ${l.description ?? ""} | trial qty ${l.qty} | needed by ${ymLabel(ymOf(l.month))}`)].join("\n");
+    navigator.clipboard.writeText(txt);
+    const unsent = [...new Map(waitingRnd.map((l) => [l.sched.customer_id + "|" + partKey(l.customer_part_no), l])).values()];
+    if (unsent.length)
+      start(async () => {
+        const r = await saveRows("customer_parts", unsent.map((l) => ({ customer_id: l.sched.customer_id, customer_part_no: l.customer_part_no, description: l.description, rnd_sent_on: today })));
+        setMsg(r.ok ? `Copied. ${unsent.length} trial part${unsent.length > 1 ? "s" : ""} marked as sent to R&D today.` : "Error: " + r.error);
+        if (r.ok) router.refresh();
+      });
+    else setMsg("Copied.");
+  };
+
   const maps = data.links
     .filter((m) => (!cust || m.customer_id === cust) && (!ql || [m.customer_part_no, m.description, fg.get(m.product_id ?? "")?.code, fg.get(m.product_id ?? "")?.name].some((x) => x?.toLowerCase().includes(ql))))
     .sort((a, b) => Number(!!a.product_id) - Number(!!b.product_id) || (custName.get(a.customer_id) ?? "").localeCompare(custName.get(b.customer_id) ?? "") || a.customer_part_no.localeCompare(b.customer_part_no));
@@ -123,6 +148,11 @@ export function RequirementsView({ data, plans }: { data: DemandData; plans: Pla
       <datalist id="fg-list">
         {data.products.map((p) => <option key={p.id} value={`${p.code} · ${p.name}`} />)}
       </datalist>
+      {msg && (
+        <button onClick={() => setMsg("")} className="fixed bottom-5 right-5 z-50 max-w-sm rounded-xl bg-slate-900 px-4 py-2.5 text-left text-sm text-white shadow-lg" title="Close">
+          {msg}
+        </button>
+      )}
       <div className="card flex flex-wrap items-end gap-3 border-brand-200 bg-gradient-to-r from-brand-50 to-white p-4">
         <label className="min-w-56 flex-1 space-y-1">
           <span className="text-xs font-semibold uppercase tracking-wide text-brand-800">Company (customer)</span>
@@ -275,6 +305,57 @@ export function RequirementsView({ data, plans }: { data: DemandData; plans: Pla
         </div>
       </div>
 
+      <div id="trials" className="scroll-mt-4 overflow-hidden rounded-2xl border border-amber-200 bg-white shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-amber-50 to-white px-5 py-4">
+          <div className="flex items-center gap-3">
+            <span className="grid h-10 w-10 place-items-center rounded-xl bg-amber-100 text-lg font-bold text-amber-800">{trials.length}</span>
+            <div>
+              <div className="flex items-center gap-2 font-semibold text-amber-950">Trial parts <span className="chip bg-amber-100 text-amber-800">from marketing</span></div>
+              <div className="text-xs text-amber-800/80">Kept apart from regular demand and the plan. Give the part no. to R&amp;D; link it once our part no. is created.</div>
+            </div>
+          </div>
+          <div className="flex gap-2">
+            {trials.length > 0 && <button className="btn" onClick={copyTrials}>Copy for R&amp;D{waitingRnd.length ? ` (${new Set(waitingRnd.map((l) => l.customer_part_no)).size} new)` : ""}</button>}
+            <Link href={`/requirements/upload?kind=trial${cust ? "&c=" + cust : ""}`} className="btn-primary bg-amber-600 hover:bg-amber-700">+ Add trial</Link>
+          </div>
+        </div>
+        {trials.length ? (
+          <div className="max-h-[28rem] divide-y divide-amber-100 overflow-auto">
+            {trials.map((l) => {
+              const k = linkRow.get(l.sched.customer_id + "|" + partKey(l.customer_part_no));
+              const p = fg.get(k?.product_id ?? "");
+              const where = locById.get(l.location_id);
+              return (
+                <div key={l.schedule_id + l.location_id + l.customer_part_no + l.month} className="flex flex-wrap items-center gap-x-6 gap-y-3 px-5 py-3.5">
+                  <div className="min-w-60 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="whitespace-nowrap rounded-lg bg-amber-50 px-2 py-1 font-mono text-sm font-semibold text-amber-800 ring-1 ring-amber-200">{l.customer_part_no}</span>
+                      <span className="text-sm font-medium text-slate-800">{custName.get(l.sched.customer_id)}</span>
+                    </div>
+                    <div className="mt-1.5 text-sm text-slate-700">{l.description || <span className="text-slate-400">No description</span>}</div>
+                    <div className="mt-1 text-xs text-slate-500">
+                      Trial qty <b className="text-slate-800">{fmt(l.qty)}</b> · needed by <b className="text-slate-800">{ymLabel(ymOf(l.month))}</b> · {where ? locationName(where) : ""} · mail {l.sched.received_on}
+                    </div>
+                  </div>
+                  <div className="w-full space-y-1.5 sm:w-auto">
+                    {p ? (
+                      <span className="chip bg-brand-50 text-brand-700">✓ Our part no. {p.code}</span>
+                    ) : k?.rnd_sent_on ? (
+                      <span className="chip bg-sky-50 text-sky-700">Sent to R&amp;D on {k.rnd_sent_on}</span>
+                    ) : (
+                      <span className="chip bg-amber-100 text-amber-800">Waiting: send to R&amp;D</span>
+                    )}
+                    {!p && <LinkPicker products={data.products} onPick={(id) => linkTo(l.sched.customer_id, l.customer_part_no, l.description ?? "", id)} />}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="muted px-5 py-4">No trial parts{cust ? ` for ${custName.get(cust)}` : ""}. When marketing sends a trial mail, use + Add trial.</p>
+        )}
+      </div>
+
       <div className="card space-y-3 p-0">
         <div className="flex flex-wrap items-end justify-between gap-2 p-4 pb-0">
           <div>
@@ -350,7 +431,7 @@ export function RequirementsView({ data, plans }: { data: DemandData; plans: Pla
               {data.schedules.map((s) => (
                 <div key={s.id} className="flex items-start justify-between gap-2 rounded-xl px-2 py-1.5 text-xs hover:bg-slate-50">
                   <div className="min-w-0">
-                    <div className="font-medium text-slate-800">{custName.get(s.customer_id)} · {s.received_on}</div>
+                    <div className="font-medium text-slate-800">{custName.get(s.customer_id)} · {s.received_on}{s.kind === "trial" && <span className="chip ml-1.5 bg-amber-100 text-amber-800">Trial</span>}</div>
                     <div className="truncate text-slate-500" title={s.subject ?? ""}>{s.subject || "(no subject)"} · {data.lines.filter((l) => l.schedule_id === s.id).length} lines</div>
                   </div>
                   <button className="shrink-0 text-red-600 hover:underline" onClick={() => confirm("Delete this uploaded schedule? Older mails take its place again.") && start(async () => { await deleteRows("schedules", [{ id: s.id }]); router.refresh(); })}>Delete</button>

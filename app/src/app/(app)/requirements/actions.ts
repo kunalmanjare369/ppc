@@ -8,6 +8,7 @@ type NewSchedule = {
   customer_id: string;
   received_on: string;
   subject: string;
+  kind: "schedule" | "trial";
   lines: Omit<ScheduleLine, "schedule_id">[];
   links: { customer_part_no: string; product_id: string | null; description: string }[];
 };
@@ -17,7 +18,7 @@ export async function saveSchedule(s: NewSchedule) {
   if (!s.customer_id || !s.lines.length) return { ok: false, error: "Nothing to save." };
   if (s.lines.some((l) => !l.location_id)) return { ok: false, error: "Choose a delivery location for every row." };
   const sb = await createClient();
-  const { data, error } = await sb.from("schedules").insert({ customer_id: s.customer_id, received_on: s.received_on, subject: s.subject || null }).select("id").single();
+  const { data, error } = await sb.from("schedules").insert({ customer_id: s.customer_id, received_on: s.received_on, subject: s.subject || null, kind: s.kind }).select("id").single();
   if (error) return { ok: false, error: error.message };
   const { error: e2 } = await sb.from("schedule_lines").upsert(s.lines.map((l) => ({ ...l, schedule_id: data.id })));
   if (e2) {
