@@ -1,4 +1,5 @@
 "use server";
+import { PO_PROMPT } from "@/lib/po";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { latestDemand, partKey, type CustPart, type Schedule, type ScheduleLine } from "@/lib/demand";
@@ -78,7 +79,8 @@ export async function readScreenshot(form: FormData) {
   if (!key) return { ok: false, error: "Screenshot reading needs GEMINI_API_KEY in the server settings." };
   const file = form.get("file");
   if (!(file instanceof File)) return { ok: false, error: "No file." };
-  const prompt = form.get("mode") === "ebom"
+  const mode = form.get("mode");
+  const prompt = mode === "po" ? PO_PROMPT : mode === "ebom"
     ? "This is an engineering bill of material / part list. Copy it top to bottom as plain text, one line per row, cells separated by a TAB character. " +
       "Include the header cells (Product, Model, Customer Name, Customer Part No., Development No, Production No, Document No., Revision, Date) as 'Label: value' cells, " +
       "then the table heading row and every table row exactly as written (S. No., description, manufacturer part no., make, SAP code, unit, norm, legend, remark). " +
@@ -88,7 +90,7 @@ export async function readScreenshot(form: FormData) {
     "Keep empty cells empty, write numbers without commas, keep words like Cutoff as written. Do not add, guess or total anything. Output plain text only, no markdown.";
   const body = JSON.stringify({
     contents: [{ parts: [{ inline_data: { mime_type: file.type || "image/png", data: Buffer.from(await file.arrayBuffer()).toString("base64") } }, { text: prompt }] }],
-    generationConfig: { temperature: 0 },
+    generationConfig: { temperature: 0, ...(mode === "po" ? { responseMimeType: "application/json" } : {}) },
   });
   // Gemini answers 503 when busy: try again once, then the lite model
   let res!: Response;

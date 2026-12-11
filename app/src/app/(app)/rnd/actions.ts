@@ -61,3 +61,39 @@ export async function linkByCode(x: { customer_id: string; customer_part_no: str
   revalidatePath("/", "layout");
   return { ok: true as const, code: (hit?.code as string) ?? code, created: !hit };
 }
+
+/** A customer PO PDF for one customer part: the file is kept, the newest PO is the current price. */
+export async function savePo(fd: FormData) {
+  const file = fd.get("file");
+  const s = (k: string) => String(fd.get(k) ?? "").trim();
+  const customer_id = s("customer_id"), customer_part_no = s("customer_part_no"), po_no = s("po_no");
+  if (!(file instanceof File) || !/pdf$/i.test(file.type || file.name)) return { ok: false as const, error: "Attach the PO as a PDF." };
+  if (file.size > 3.8e6) return { ok: false as const, error: "PDF is over 3.8 MB." };
+  if (!customer_id || !customer_part_no || !po_no) return { ok: false as const, error: "Customer, customer part no. and PO no. are needed." };
+  const rate = s("rate") === "" ? null : Number(s("rate").replace(/,/g, ""));
+  if (rate != null && !Number.isFinite(rate)) return { ok: false as const, error: "Basic price must be a number." };
+  const sb = await createClient();
+  const path = `${customer_id}/${Date.now()}-${file.name.replace(/[^\w.\-]+/g, "_")}`;
+  const up = await sb.storage.from("po-files").upload(path, file, { contentType: "application/pdf" });
+  if (up.error) return { ok: false as const, error: up.error.message };
+  const { error } = await sb.from("customer_pos").insert({
+    customer_id, customer_part_no, po_no, rate, po_date: s("po_date") || null,
+    currency: s("currency") || "INR", stage: ["proto", "dev", "mass"].includes(s("stage")) ? s("stage") : "mass",
+    file_path: path, file_name: file.name,
+  });
+  if (error) {
+    await sb.storage.from("po-files").remove([path]);
+    return { ok: false as const, error: error.message };
+  }
+  revalidatePath("/", "layout");
+  return { ok: true as const };
+}
+
+/** Remove a PO uploaded by mistake (row and PDF). */
+export async function deletePo(id: string) {
+  const sb = await createClient();
+  const { data } = await sb.from("customer_pos").delete().eq("id", id).select("file_path").maybeSingle();
+  if (data?.file_path) await sb.storage.from("po-files").remove([data.file_path]);
+  revalidatePath("/", "layout");
+  return { ok: true as const };
+}

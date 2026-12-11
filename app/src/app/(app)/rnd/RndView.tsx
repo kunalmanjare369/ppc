@@ -11,6 +11,7 @@ import { ymOf, ymLabel } from "@/lib/mail-schedule";
 import { fmt } from "@/lib/format";
 import { followLevel, LEVEL_ORDER, type Level } from "@/lib/followup";
 import { LinkPicker, type NewPart, type PartLite } from "../requirements/RequirementsView";
+import { PoBox, type Po } from "./PoBox";
 import type { DemandData } from "@/lib/data";
 
 export type Fg = { id: string; code: string; name: string; customer: string | null; customer_part_no: string | null; dev_no: string | null; prod_no: string | null; ebom_ref: string | null; bom: number };
@@ -23,7 +24,9 @@ function Stage({ code }: { code: string }) {
   return s ? <span className={`chip ${s === "Development" ? "bg-amber-50 text-amber-800" : "bg-brand-50 text-brand-700"}`}>{s === "Development" ? "RFG · development" : "FG · mass production"}</span> : null;
 }
 
-export function RndView({ data, fgs, parts, hasAi }: { data: DemandData; fgs: Fg[]; parts: PartLite[]; hasAi: boolean }) {
+export function RndView({ data, fgs, parts, hasAi, pos }: { data: DemandData; fgs: Fg[]; parts: PartLite[]; hasAi: boolean; pos: Po[] }) {
+  const posOf = (customer_id: string, no: string) => pos.filter((p) => p.customer_id === customer_id && partKey(p.customer_part_no) === partKey(no));
+  const poStage = (code: string) => (/^RFG/i.test(code.trim()) ? "dev" : "mass") as Po["stage"];
   const partCodes = parts.map((p) => p.code);
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -386,6 +389,12 @@ export function RndView({ data, fgs, parts, hasAi }: { data: DemandData; fgs: Fg
                 <input className="input w-full" value={form.name} onChange={(x) => setForm({ ...form, name: x.target.value })} />
               </label>
             </div>
+            {form.customer_id && form.customerPartNo.trim() && (
+              <div className="rounded-xl border border-slate-200 p-3">
+                <div className="mb-2 text-xs font-semibold text-slate-800">Customer PO (PDF) <span className="font-normal text-slate-500">· PO no., part no. and basic price are read from page 1</span></div>
+                <PoBox customerId={form.customer_id} custPartNo={form.customerPartNo.trim()} pos={posOf(form.customer_id, form.customerPartNo)} hasAi={hasAi} stage={poStage(form.code)} />
+              </div>
+            )}
             <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-slate-600">
               {e.devNo && <span>Development no. <b className="font-mono">{e.devNo}</b></span>}
               {e.prodNo && <span>Production no. <b className="font-mono">{e.prodNo}</b></span>}
@@ -483,7 +492,7 @@ export function RndView({ data, fgs, parts, hasAi }: { data: DemandData; fgs: Fg
                   {(i === 0 || doneCust(done[i - 1]) !== doneCust(f)) && (
                     <tr><td colSpan={5} className="bg-slate-50 px-5 py-1.5 text-xs font-semibold uppercase tracking-wide text-slate-600">{custName.get(doneCust(f)) ?? f.customer ?? "No customer"} · {done.filter((x) => doneCust(x) === doneCust(f)).length}</td></tr>
                   )}
-                  <tr>
+                  <tr className="border-b-0">
                     <td className="px-5 py-2">
                       {(linksOf(f.id).length ? linksOf(f.id) : [{ customer_id: "", customer_part_no: f.customer_part_no ?? "—" }]).map((l) => (
                         <div key={l.customer_id + l.customer_part_no}><span className="font-mono text-xs">{l.customer_part_no}</span> <span className="text-xs text-slate-500">{custName.get(l.customer_id) ?? f.customer}</span></div>
@@ -494,6 +503,16 @@ export function RndView({ data, fgs, parts, hasAi }: { data: DemandData; fgs: Fg
                     <td className="px-3 py-2 text-right tabular-nums">{f.bom ? `${f.bom} parts` : <span className="chip bg-amber-50 text-amber-800">No BOM yet</span>}</td>
                     <td className="px-3 py-2 text-xs text-slate-500">{f.ebom_ref ?? "Part no. from R&D mail: upload the EBOM for the BOM"}</td>
                   </tr>
+                  {linksOf(f.id).map((l) => (
+                    <tr key={"po" + l.customer_part_no} className="!border-t-0">
+                      <td colSpan={5} className="px-5 pb-3 pt-0">
+                        <div className="flex flex-wrap items-start gap-3 rounded-xl bg-slate-50 px-3 py-2">
+                          <span className="pt-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Customer PO{linksOf(f.id).length > 1 ? ` · ${l.customer_part_no}` : ""}</span>
+                          <div className="min-w-0 flex-1"><PoBox customerId={l.customer_id} custPartNo={l.customer_part_no} pos={posOf(l.customer_id, l.customer_part_no)} hasAi={hasAi} stage={poStage(f.code)} /></div>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
                   </Fragment>
                 ))}
               </tbody>
