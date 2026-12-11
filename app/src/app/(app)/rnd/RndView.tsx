@@ -366,14 +366,6 @@ export function RndView({ data, fgs, parts, hasAi }: { data: DemandData; fgs: Fg
             </div>
             <div className="grid gap-3 md:grid-cols-2">
               <label className="space-y-1 text-xs font-medium text-slate-600">
-                Our FG code (SAP code) <Stage code={form.code} />
-                <input className="input w-full font-mono" value={form.code} onChange={(x) => setForm({ ...form, code: x.target.value })} />
-              </label>
-              <label className="space-y-1 text-xs font-medium text-slate-600">
-                FG name
-                <input className="input w-full" value={form.name} onChange={(x) => setForm({ ...form, name: x.target.value })} />
-              </label>
-              <label className="space-y-1 text-xs font-medium text-slate-600">
                 Customer {e.customer && <span className="text-slate-400">(EBOM says {e.customer})</span>}
                 <select className="input w-full" value={form.customer_id} onChange={(x) => setForm({ ...form, customer_id: x.target.value })}>
                   <option value="">— not linked to a customer —</option>
@@ -383,6 +375,15 @@ export function RndView({ data, fgs, parts, hasAi }: { data: DemandData; fgs: Fg
               <label className="space-y-1 text-xs font-medium text-slate-600">
                 Customer part no.
                 <input className="input w-full font-mono" value={form.customerPartNo} onChange={(x) => setForm({ ...form, customerPartNo: x.target.value })} />
+              </label>
+              <label className="space-y-1 text-xs font-medium text-slate-600">
+                Our FG code (SAP code)
+                <input className="input w-full font-mono" value={form.code} onChange={(x) => setForm({ ...form, code: x.target.value })} />
+                <div><Stage code={form.code} /></div>
+              </label>
+              <label className="space-y-1 text-xs font-medium text-slate-600">
+                FG name
+                <input className="input w-full" value={form.name} onChange={(x) => setForm({ ...form, name: x.target.value })} />
               </label>
             </div>
             <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-slate-600">
