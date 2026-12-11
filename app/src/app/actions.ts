@@ -18,6 +18,10 @@ const KEYS = {
   plan_parts: "plan_id,part_id",
   daily_production: "id",
   day_plans: "prod_date",
+  customers: "id",
+  customer_locations: "id",
+  customer_parts: "customer_id,customer_part_no",
+  schedules: "id",
 } as const;
 export type Table = keyof typeof KEYS;
 

@@ -1,0 +1,262 @@
+"use client";
+import { Fragment, useMemo, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { deleteRows } from "@/app/actions";
+import { applyToPlan } from "./actions";
+import { latestDemand, locationName, partKey } from "@/lib/demand";
+import { ymOf, ymIso, ymLabel } from "@/lib/mail-schedule";
+import type { DemandData } from "@/lib/data";
+import { fmt } from "@/lib/format";
+
+type PlanLite = { id: string; name: string; start_month: string; n: number };
+
+function Kpi({ label, value, tone, sub }: { label: string; value: string | number; tone: string; sub?: string }) {
+  return (
+    <div className="card p-4">
+      <div className="text-xs font-medium text-slate-500">{label}</div>
+      <div className={`mt-1 text-2xl font-bold tabular-nums ${tone}`}>{value}</div>
+      {sub && <div className="mt-0.5 text-xs text-slate-400">{sub}</div>}
+    </div>
+  );
+}
+
+export function RequirementsView({ data, plans }: { data: DemandData; plans: PlanLite[] }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [cust, setCust] = useState("");
+  const [loc, setLoc] = useState("");
+  const [q, setQ] = useState("");
+  const [onlyNew, setOnlyNew] = useState(false);
+  const [planId, setPlanId] = useState(plans[0]?.id ?? "");
+  const [msg, setMsg] = useState("");
+  const [copied, setCopied] = useState(false);
+
+  const custName = new Map(data.customers.map((c) => [c.id, c.name]));
+  const locById = new Map(data.locations.map((l) => [l.id, l]));
+  const link = new Map(data.links.map((l) => [l.customer_id + "|" + partKey(l.customer_part_no), l.product_id]));
+  const fg = new Map(data.products.map((p) => [p.id, p]));
+  const demand = useMemo(() => latestDemand(data.schedules, data.lines), [data.schedules, data.lines]);
+  const fgOf = (d: { customer_id: string; part: string }) => link.get(d.customer_id + "|" + partKey(d.part)) ?? null;
+
+  // months: this month onwards (max 6); if nothing is ahead, the last 6 that have figures
+  const nowM = ymOf(new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }));
+  const all = [...new Set(demand.flatMap((d) => [...d.cells.keys()]))].map(ymOf).sort((a, b) => a - b);
+  const ahead = all.filter((m) => m >= nowM);
+  const months = (ahead.length ? ahead.slice(0, 6) : all.slice(-6)).map(ymIso);
+
+  const ql = q.trim().toLowerCase();
+  const rows = demand
+    .filter((d) => (!cust || d.customer_id === cust) && (!loc || d.location_id === loc) && (!onlyNew || !fgOf(d)))
+    .filter((d) => {
+      if (!ql) return true;
+      const p = fg.get(fgOf(d) ?? "");
+      return [d.part, d.desc, p?.code, p?.name].some((s) => s?.toLowerCase().includes(ql));
+    })
+    .sort((a, b) => (custName.get(a.customer_id) ?? "").localeCompare(custName.get(b.customer_id) ?? "") || a.location_id.localeCompare(b.location_id) || a.part.localeCompare(b.part));
+  const groups = new Map<string, typeof rows>();
+  rows.forEach((d) => groups.set(d.location_id, [...(groups.get(d.location_id) ?? []), d]));
+
+  const newParts = demand.filter((d) => !fgOf(d));
+  const uniqNew = [...new Map(newParts.map((d) => [d.customer_id + "|" + partKey(d.part), d])).values()];
+  const firstMonthTotal = months[0] ? demand.reduce((s, d) => s + (d.cells.get(months[0])?.qty ?? 0), 0) : 0;
+
+  // total by our FG across every customer and location
+  const byFg = new Map<string, number[]>();
+  for (const d of demand) {
+    const id = fgOf(d);
+    if (!id) continue;
+    const row = byFg.get(id) ?? months.map(() => 0);
+    months.forEach((m, j) => (row[j] += d.cells.get(m)?.qty ?? 0));
+    byFg.set(id, row);
+  }
+  const fgRows = [...byFg].filter(([, r]) => r.some(Boolean)).sort((a, b) => (fg.get(a[0])?.code ?? "").localeCompare(fg.get(b[0])?.code ?? ""));
+
+  const copyNew = () => {
+    const txt = ["New customer part numbers — please create part no. in our system:", ...uniqNew.map((d) => `${custName.get(d.customer_id)} | ${d.part} | ${d.desc}`)].join("\n");
+    navigator.clipboard.writeText(txt).then(() => setCopied(true));
+  };
+  const send = () =>
+    start(async () => {
+      const plan = plans.find((p) => p.id === planId);
+      if (!plan || !confirm(`Replace the sales figures in "${plan.name}" with these customer totals, for every linked FG and month the schedules cover?`)) return;
+      const r = await applyToPlan(planId);
+      setMsg(r.ok ? `Updated sales of ${r.count} FGs in ${plan.name}.` : "Error: " + r.error);
+      if (r.ok) router.refresh();
+    });
+
+  if (!data.customers.length)
+    return (
+      <div className="card mx-auto max-w-xl space-y-3 text-center">
+        <p className="font-medium">No customers yet.</p>
+        <p className="muted">Upload the first schedule mail: you add the customer and its location once, and next time they are picked automatically.</p>
+        <Link href="/requirements/upload" className="btn-primary">Upload first schedule</Link>
+      </div>
+    );
+
+  return (
+    <div className="space-y-5">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+        <Kpi label="Customers" value={data.customers.length} tone="text-slate-900" />
+        <Kpi label="Delivery locations" value={data.locations.length} tone="text-sky-700" />
+        <Kpi label="Part nos. in demand" value={new Set(demand.map((d) => d.customer_id + partKey(d.part))).size} tone="text-violet-700" />
+        <Kpi label={`Total qty ${months[0] ? ymLabel(ymOf(months[0])) : ""}`} value={fmt(firstMonthTotal)} tone="text-brand-700" sub="all customers, all locations" />
+        <Kpi label="New parts (tell R&D)" value={uniqNew.length} tone={uniqNew.length ? "text-rose-600" : "text-slate-900"} />
+      </div>
+
+      {uniqNew.length > 0 && (
+        <div className="rounded-2xl border border-rose-200 bg-rose-50/60 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="font-semibold text-rose-800">{uniqNew.length} customer part{uniqNew.length > 1 ? "s are" : " is"} not in our system</div>
+              <div className="text-xs text-rose-700/80">Ask R&amp;D to create the part number, then link it in Customers &amp; locations.</div>
+            </div>
+            <button className="btn" onClick={copyNew}>{copied ? "Copied ✓" : "Copy list for R&D"}</button>
+          </div>
+          <div className="mt-3 flex max-h-32 flex-wrap gap-1.5 overflow-y-auto">
+            {uniqNew.map((d) => (
+              <span key={d.customer_id + d.part} className="chip bg-white text-rose-700 ring-1 ring-rose-200" title={d.desc}>
+                {custName.get(d.customer_id)} · <b className="font-mono">{d.part}</b>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="card space-y-3 p-0">
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 p-4">
+          <select className="input" value={cust} onChange={(e) => { setCust(e.target.value); setLoc(""); }}>
+            <option value="">All customers</option>
+            {data.customers.map((c) => (
+              <option key={c.id} value={c.id}>{c.name}</option>
+            ))}
+          </select>
+          <select className="input" value={loc} onChange={(e) => setLoc(e.target.value)}>
+            <option value="">All locations</option>
+            {data.locations.filter((l) => !cust || l.customer_id === cust).map((l) => (
+              <option key={l.id} value={l.id}>{custName.get(l.customer_id)} · {locationName(l)}</option>
+            ))}
+          </select>
+          <input className="input min-w-48 flex-1" placeholder="Search part no., description, FG…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <label className="flex items-center gap-2 text-sm text-slate-600">
+            <input type="checkbox" checked={onlyNew} onChange={(e) => setOnlyNew(e.target.checked)} className="accent-rose-600" /> New parts only
+          </label>
+        </div>
+        <div className="max-h-[70vh] overflow-auto">
+          <table className="w-full text-sm">
+            <thead className="sticky top-0 z-10 bg-slate-50 text-left text-xs text-slate-500">
+              <tr>
+                <th className="p-2 pl-4">Their part no.</th>
+                <th className="p-2">Our FG</th>
+                {months.map((m, j) => (
+                  <th key={m} className="whitespace-nowrap p-2 text-right">{ymLabel(ymOf(m))}{j === 0 && <div className="text-[10px] font-normal text-slate-400">this month</div>}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {[...groups].map(([lid, list]) => {
+                const l = locById.get(lid);
+                return (
+                  <Fragment key={lid}>
+                    <tr className="bg-brand-50/60">
+                      <td colSpan={2 + months.length} className="px-4 py-2">
+                        <span className="font-semibold text-slate-900">{custName.get(list[0].customer_id)}</span>
+                        <span className="text-slate-400"> › </span>
+                        <span className="font-medium text-brand-800">{l ? locationName(l) : "?"}</span>
+                        {l?.state && <span className="text-xs text-slate-500"> · {l.state}</span>}
+                        {l?.ship_to && <span className="chip ml-2 bg-violet-50 text-violet-700">ship to {l.ship_to}</span>}
+                        <span className="ml-2 text-xs text-slate-400">last mail {list.map((d) => d.received_on).sort().pop()}</span>
+                      </td>
+                    </tr>
+                    {list.map((d) => {
+                      const p = fg.get(fgOf(d) ?? "");
+                      return (
+                        <tr key={d.part} className="border-t border-slate-100">
+                          <td className="p-2 pl-4">
+                            <div className="font-mono text-xs font-medium">{d.part}</div>
+                            <div className="max-w-64 truncate text-xs text-slate-500" title={d.desc}>{d.desc}</div>
+                          </td>
+                          <td className="p-2 text-xs">{p ? <><div className="font-medium">{p.code}</div><div className="max-w-56 truncate text-slate-500">{p.name}</div></> : <span className="chip bg-rose-100 text-rose-700">NEW — not in system</span>}</td>
+                          {months.map((m) => {
+                            const c = d.cells.get(m);
+                            return (
+                              <td key={m} className={`p-2 text-right tabular-nums ${c?.firm ? "font-semibold text-slate-900" : "text-slate-600"}`} title={c?.firm ? "Firm (confirmed month)" : c ? "Tentative forecast" : ""}>
+                                {!c ? <span className="text-slate-300">–</span> : c.cutoff ? <span className="chip bg-slate-100 text-slate-500">Cutoff</span> : fmt(c.qty)}
+                                {c?.prev != null && <div className={`text-[10px] ${c.qty > c.prev ? "text-brand-700" : "text-rose-600"}`}>was {fmt(c.prev)}</div>}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      );
+                    })}
+                    <tr className="border-t border-slate-200 text-xs text-slate-500">
+                      <td colSpan={2} className="p-2 pl-4 text-right">Location total</td>
+                      {months.map((m) => (
+                        <td key={m} className="p-2 text-right font-medium tabular-nums">{fmt(list.reduce((s, d) => s + (d.cells.get(m)?.qty ?? 0), 0))}</td>
+                      ))}
+                    </tr>
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+          {!rows.length && <p className="muted p-4">{demand.length ? "Nothing matches these filters." : "No schedules uploaded yet."}</p>}
+        </div>
+      </div>
+
+      <div className="grid gap-5 xl:grid-cols-[1fr_360px]">
+        <div className="card space-y-3 p-0">
+          <div className="p-4 pb-0">
+            <h2 className="font-semibold text-slate-900">What to make: total by our FG</h2>
+            <p className="muted">All customers and locations added together.</p>
+          </div>
+          <div className="max-h-[50vh] overflow-auto">
+            <table className="w-full text-sm">
+              <thead className="sticky top-0 bg-slate-50 text-left text-xs text-slate-500">
+                <tr>
+                  <th className="p-2 pl-4">FG</th>
+                  {months.map((m) => <th key={m} className="whitespace-nowrap p-2 text-right">{ymLabel(ymOf(m))}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {fgRows.map(([id, r]) => (
+                  <tr key={id} className="border-t border-slate-100">
+                    <td className="p-2 pl-4 text-xs"><span className="font-medium">{fg.get(id)?.code}</span> <span className="text-slate-500">{fg.get(id)?.name}</span></td>
+                    {r.map((v, j) => <td key={j} className="p-2 text-right tabular-nums">{v ? fmt(v) : <span className="text-slate-300">–</span>}</td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {!fgRows.length && <p className="muted p-4">No linked FGs yet.</p>}
+          </div>
+        </div>
+        <div className="space-y-5">
+          <div className="card space-y-3">
+            <h2 className="font-semibold text-slate-900">Send to plan</h2>
+            <p className="muted">Puts these FG totals into the plan&apos;s sales, for the months the mails cover. Other FGs and months stay as they are.</p>
+            <select className="input w-full" value={planId} onChange={(e) => setPlanId(e.target.value)}>
+              {plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+            <button className="btn-primary w-full" disabled={pending || !planId || !fgRows.length} onClick={send}>{pending ? "Updating…" : "Update plan sales"}</button>
+            {msg && <p className="text-sm text-slate-600">{msg}</p>}
+          </div>
+          <div className="card space-y-2">
+            <h2 className="font-semibold text-slate-900">Uploaded mails</h2>
+            <div className="max-h-72 space-y-1 overflow-y-auto">
+              {data.schedules.map((s) => (
+                <div key={s.id} className="flex items-start justify-between gap-2 rounded-xl px-2 py-1.5 text-xs hover:bg-slate-50">
+                  <div className="min-w-0">
+                    <div className="font-medium text-slate-800">{custName.get(s.customer_id)} · {s.received_on}</div>
+                    <div className="truncate text-slate-500" title={s.subject ?? ""}>{s.subject || "(no subject)"} · {data.lines.filter((l) => l.schedule_id === s.id).length} lines</div>
+                  </div>
+                  <button className="shrink-0 text-red-600 hover:underline" onClick={() => confirm("Delete this uploaded schedule? Older mails take its place again.") && start(async () => { await deleteRows("schedules", [{ id: s.id }]); router.refresh(); })}>Delete</button>
+                </div>
+              ))}
+              {!data.schedules.length && <p className="muted">None yet.</p>}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

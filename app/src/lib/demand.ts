@@ -1,0 +1,33 @@
+// Customer demand: every uploaded schedule is kept; for each delivery location, part and month
+// the most recently received schedule wins. A newer mail that leaves a part out does not zero it
+// (customers often send partial updates, e.g. "updated schedule for MY26" with 5 parts).
+
+export type Customer = { id: string; name: string; mail_domains: string | null; notes: string | null };
+export type CustLocation = { id: string; customer_id: string; city: string; state: string | null; plant: string | null; ship_to: string | null; address: string | null; gstin: string | null };
+export type CustPart = { customer_id: string; customer_part_no: string; product_id: string | null; description: string | null };
+export type Schedule = { id: string; customer_id: string; received_on: string; subject: string | null; created_at: string };
+export type ScheduleLine = { schedule_id: string; location_id: string; customer_part_no: string; description: string | null; month: string; qty: number; firm: boolean; cutoff: boolean };
+
+export type Cell = { qty: number; firm: boolean; cutoff: boolean; prev: number | null };
+export type DemandRow = { location_id: string; customer_id: string; part: string; desc: string; cells: Map<string, Cell>; received_on: string };
+
+export const partKey = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
+export const locationName = (l: Pick<CustLocation, "city" | "plant">) => [l.plant, l.city].filter(Boolean).join(", ");
+
+export function latestDemand(schedules: Schedule[], lines: ScheduleLine[]): DemandRow[] {
+  const order = [...schedules].sort((a, b) => (a.received_on + a.created_at).localeCompare(b.received_on + b.created_at));
+  const byId = new Map(order.map((s, i) => [s.id, { s, i }]));
+  const sorted = lines.filter((l) => byId.has(l.schedule_id)).sort((a, b) => byId.get(a.schedule_id)!.i - byId.get(b.schedule_id)!.i);
+  const out = new Map<string, DemandRow>();
+  for (const l of sorted) {
+    const s = byId.get(l.schedule_id)!.s;
+    const key = l.location_id + "|" + partKey(l.customer_part_no);
+    let d = out.get(key);
+    if (!d) out.set(key, (d = { location_id: l.location_id, customer_id: s.customer_id, part: l.customer_part_no, desc: "", cells: new Map(), received_on: s.received_on }));
+    const old = d.cells.get(l.month);
+    d.cells.set(l.month, { qty: l.qty, firm: l.firm, cutoff: l.cutoff, prev: old && old.qty !== l.qty ? old.qty : null });
+    d.desc = l.description || d.desc;
+    d.received_on = s.received_on;
+  }
+  return [...out.values()];
+}

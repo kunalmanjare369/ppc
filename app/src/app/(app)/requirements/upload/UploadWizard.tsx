@@ -1,0 +1,377 @@
+"use client";
+import { useMemo, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { saveRows } from "@/app/actions";
+import { saveSchedule, readScreenshot } from "../actions";
+import { parseText, parseGrid, mailMeta, matchProduct, ymOf, ymIso, ymLabel, type ReqTable } from "@/lib/mail-schedule";
+import { parseCsv } from "@/lib/stock-file";
+import { latestDemand, locationName, partKey } from "@/lib/demand";
+import type { Product } from "@/lib/engine";
+import type { DemandData } from "@/lib/data";
+import { fmt } from "@/lib/format";
+import { LocationForm, LocationCard, blankLoc, type LocDraft } from "../../customers/CustomersEditor";
+
+type Found = { name: string; t: ReqTable };
+const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+const has = (hay: string, needle: string | null) => !!needle && needle.trim().length >= 3 && hay.toLowerCase().includes(needle.trim().toLowerCase());
+
+/** Tables pasted from a mail / Word / Excel as HTML: real cells, blanks kept. Innermost tables only (Outlook wraps layouts in tables). */
+function htmlGrids(html: string): string[][][] {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  return [...doc.querySelectorAll("table")]
+    .filter((t) => !t.querySelector("table"))
+    .map((t) => [...t.rows].map((r) => [...r.cells].flatMap((c) => [c.textContent ?? "", ...Array(Math.max(0, c.colSpan - 1)).fill("")])));
+}
+
+function Step({ n, title, children, done }: { n: number; title: string; children: React.ReactNode; done?: boolean }) {
+  return (
+    <div className="card space-y-3">
+      <div className="flex items-center gap-3">
+        <span className={`grid h-7 w-7 place-items-center rounded-full text-sm font-semibold ${done ? "bg-brand-600 text-white" : "bg-slate-100 text-slate-600"}`}>{done ? "✓" : n}</span>
+        <h2 className="font-semibold text-slate-900">{title}</h2>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+export function UploadWizard({ data, hasAi }: { data: DemandData; hasAi: boolean }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [text, setText] = useState("");
+  const [found, setFound] = useState<Found[] | null>(null); // from HTML paste / Excel; null = read the text
+  const [ti, setTi] = useState(0);
+  const [busy, setBusy] = useState("");
+  const [err, setErr] = useState("");
+  const [mode, setMode] = useState<"existing" | "new">(data.customers.length ? "existing" : "new");
+  const [custId, setCustId] = useState("");
+  const [newCust, setNewCust] = useState({ name: "", domains: "" });
+  const [plantLoc, setPlantLoc] = useState<Record<string, string>>({});
+  const [newLoc, setNewLoc] = useState<LocDraft | null>(null);
+  const [pick, setPick] = useState<Record<number, string>>({});
+  const [received, setReceived] = useState("");
+  const [msg, setMsg] = useState("");
+
+  const meta = useMemo(() => mailMeta(text), [text]);
+  const ref = ymOf(meta.sent ?? today());
+  const textTable = useMemo(() => (found || !text.trim() ? null : parseText(text, ref)), [found, text, ref]);
+  const tables: Found[] = found ?? (textTable ? [{ name: "Pasted text", t: textTable }] : []);
+  const t = tables[Math.min(ti, tables.length - 1)]?.t ?? null;
+
+  const autoCust = data.customers.find((c) => (c.mail_domains ?? "").toLowerCase().split(/[,;\s]+/).filter(Boolean).some((d) => meta.domains.includes(d)));
+  const cid = custId || autoCust?.id || "";
+  const cust = data.customers.find((c) => c.id === cid);
+  const locs = data.locations.filter((l) => l.customer_id === cid);
+  const plants = t ? [...new Set(t.rows.map((r) => r.plant))] : [];
+  const head = (meta.subject + "\n" + text.slice(0, 1500)).toLowerCase();
+  const locFor = (plant: string) =>
+    plantLoc[plant] === "__new" ? "" : plantLoc[plant] ?? (locs.length === 1 ? locs[0].id : (locs.find((l) => has(plant || head, l.plant)) ?? locs.find((l) => has(plant || head, l.city)))?.id ?? "");
+
+  const links = new Map(data.links.filter((l) => l.customer_id === cid).map((l) => [partKey(l.customer_part_no), l]));
+  const products = data.products as unknown as Product[];
+  const rowInfo = (t?.rows ?? []).map((r, i) => {
+    const link = links.get(partKey(r.part));
+    const guess = link ? null : matchProduct(r.part, products);
+    const chosen = i in pick ? pick[i] : (link ? link.product_id ?? "" : guess?.id ?? "");
+    return { r, link, chosen, state: chosen ? (link?.product_id === chosen ? "linked" : "check") : "new" };
+  });
+  const now = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const d of latestDemand(data.schedules, data.lines)) for (const [month, c] of d.cells) m.set(d.location_id + "|" + partKey(d.part) + "|" + month, c.qty);
+    return m;
+  }, [data.schedules, data.lines]);
+  const fg = new Map(data.products.map((p) => [p.id, p]));
+  const missingLoc = plants.some((p) => !locFor(p));
+  const newParts = rowInfo.filter((x) => x.state === "new").length;
+
+  // ---------- reading the input ----------
+  const takeGrids = (grids: unknown[][][], names: string[], r: number) => {
+    const list = grids.map((g, i) => ({ name: names[i], t: parseGrid(g, r) })).filter((x): x is Found => !!x.t && x.t.rows.length > 0);
+    setFound(list.length ? list : null);
+    setTi(0);
+    setPick({});
+    return list.length;
+  };
+  const onPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const html = e.clipboardData.getData("text/html");
+    const plain = e.clipboardData.getData("text/plain");
+    setFound(null);
+    setPick({});
+    if (!html.includes("<table")) return; // plain text: the textarea takes it
+    const grids = htmlGrids(html);
+    takeGrids(grids, grids.map((_, i) => `Table ${i + 1}`), ymOf(mailMeta(plain).sent ?? today()));
+  };
+  const onFile = async (f: File | undefined) => {
+    if (!f) return;
+    setErr("");
+    setFound(null);
+    setPick({});
+    try {
+      if (/\.(xlsx|xlsm)$/i.test(f.name)) {
+        setBusy("Reading Excel…");
+        const [{ default: ExcelJS }, { sheetToRows }] = await Promise.all([import("exceljs"), import("@/lib/excel-import")]);
+        const wb = new ExcelJS.Workbook();
+        await wb.xlsx.load(await f.arrayBuffer());
+        setText(`(Excel file: ${f.name})`);
+        if (!takeGrids(wb.worksheets.map((ws) => sheetToRows(ws)), wb.worksheets.map((ws) => ws.name), ymOf(today()))) setErr("No sheet with a part-number column and month columns was found.");
+      } else if (/\.csv$/i.test(f.name)) {
+        setText(`(CSV file: ${f.name})`);
+        if (!takeGrids([parseCsv(await f.text())], [f.name], ymOf(today()))) setErr("No part-number and month columns found in this CSV.");
+      } else if (/\.(txt|eml)$/i.test(f.name)) {
+        setText(await f.text());
+      } else if (/^image\/|application\/pdf/.test(f.type)) {
+        if (!hasAi) return setErr("Reading screenshots needs the Gemini key on the server. Paste the mail text instead.");
+        if (f.size > 3.8e6) return setErr("File is over 3.8 MB. Crop the screenshot to the table and try again.");
+        setBusy("Reading the screenshot with AI… (10-20 s)");
+        const fd = new FormData();
+        fd.append("file", f);
+        const r = await readScreenshot(fd);
+        if (!r.ok) setErr(r.error ?? "Could not read it.");
+        else setText(r.text ?? "");
+      } else setErr("Word files: open the mail or file, select all (Ctrl+A), copy (Ctrl+C) and paste it in the box.");
+    } catch (e) {
+      setErr(String(e));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  // ---------- saving ----------
+  const createCustomer = () =>
+    start(async () => {
+      const id = crypto.randomUUID();
+      const r = await saveRows("customers", [{ id, name: newCust.name.trim(), mail_domains: newCust.domains.trim() || meta.domains[0] || null }]);
+      if (!r.ok) return setMsg("Error: " + r.error);
+      setCustId(id);
+      setMode("existing");
+      setPlantLoc({ [plants[0]]: "__new" }); // a new customer has no locations yet: open the form
+      setNewLoc({ ...blankLoc(), plant: plants[0] });
+      router.refresh();
+    });
+  const createLocation = (forPlant: string) =>
+    start(async () => {
+      if (!newLoc) return;
+      const id = crypto.randomUUID();
+      const r = await saveRows("customer_locations", [{ ...newLoc, city: newLoc.city.trim(), id, customer_id: cid }]);
+      if (!r.ok) return setMsg("Error: " + r.error);
+      setPlantLoc({ ...plantLoc, [forPlant]: id });
+      setNewLoc(null);
+      router.refresh();
+    });
+  const confirmSave = () =>
+    start(async () => {
+      if (!t || !cid) return;
+      const lines = new Map<string, Parameters<typeof saveSchedule>[0]["lines"][number]>();
+      for (const r of t.rows)
+        t.months.forEach((m, j) => {
+          const q = r.qty[j];
+          if (q == null) return;
+          const location_id = locFor(r.plant);
+          const key = location_id + "|" + r.part + "|" + m;
+          const prev = lines.get(key);
+          lines.set(key, { location_id, customer_part_no: r.part, description: r.desc, month: ymIso(m), qty: (prev?.qty ?? 0) + q, firm: j === 0, cutoff: r.cutoff[j] });
+        });
+      const seen = new Set<string>();
+      const linkRows = rowInfo.filter((x) => !seen.has(x.r.part) && seen.add(x.r.part)).map((x) => ({ customer_part_no: x.r.part, product_id: x.chosen || null, description: x.r.desc }));
+      const res = await saveSchedule({ customer_id: cid, received_on: received || meta.sent || today(), subject: meta.subject, lines: [...lines.values()], links: linkRows });
+      if (!res.ok) return setMsg("Error: " + res.error);
+      router.push("/requirements?saved=1");
+    });
+
+  const step1 = !!t;
+  const step2 = !!cust;
+  const step3 = step2 && !missingLoc;
+
+  return (
+    <div className="space-y-4">
+      <Step n={1} title="Paste the mail or upload the file" done={step1}>
+        <textarea
+          className="input h-40 w-full font-mono text-xs"
+          placeholder={"Open the customer's mail, select all (Ctrl+A), copy (Ctrl+C) and paste here (Ctrl+V).\nThe whole thread is fine: the latest table is read first."}
+          value={text}
+          onPaste={onPaste}
+          onChange={(e) => {
+            setText(e.target.value);
+            if (!e.target.value) setFound(null);
+          }}
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="btn cursor-pointer">
+            Upload file
+            <input type="file" className="hidden" accept=".xlsx,.xlsm,.csv,.txt,.eml,image/*,application/pdf" onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ""; }} />
+          </label>
+          <span className="text-xs text-slate-500">Excel · CSV · text · {hasAi ? "screenshot / photo / PDF (read by AI)" : "screenshots need the AI key"}</span>
+          {(text || found) && <button className="ml-auto text-xs text-slate-500 hover:underline" onClick={() => { setText(""); setFound(null); setErr(""); setPick({}); }}>Clear</button>}
+        </div>
+        {busy && <p className="text-sm text-brand-700">{busy}</p>}
+        {err && <p className="text-sm text-red-600">{err}</p>}
+        {text.trim() && !busy && !t && !err && <p className="text-sm text-amber-700">No schedule table found yet. It needs a part-number column (Part No / Item Code) and month columns (Dec&apos;26, Jan-27…).</p>}
+        {tables.length > 1 && (
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="text-slate-500">Tables found:</span>
+            {tables.map((x, i) => (
+              <button key={i} onClick={() => { setTi(i); setPick({}); }} className={`chip border ${i === ti ? "border-brand-700 bg-brand-800 text-white" : "border-slate-200 bg-white text-slate-600"}`}>
+                {x.name}: {x.t.rows.length} parts, {ymLabel(x.t.months[0])}–{ymLabel(x.t.months[x.t.months.length - 1])}
+              </button>
+            ))}
+            <span className="text-xs text-slate-400">The first one is the latest mail.</span>
+          </div>
+        )}
+        {(meta.subject || meta.domains.length > 0) && (
+          <p className="text-xs text-slate-500">
+            {meta.subject && <>Subject: <b className="text-slate-700">{meta.subject}</b> · </>}
+            {meta.domains[0] && <>From: <b className="text-slate-700">{meta.domains[0]}</b> · </>}
+            {meta.sent && <>Sent: {meta.sent}</>}
+          </p>
+        )}
+      </Step>
+
+      {step1 && (
+        <Step n={2} title="Customer (who gives the PO)" done={step2}>
+          <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1">
+            {(["existing", "new"] as const).map((m) => (
+              <button key={m} onClick={() => setMode(m)} className={`rounded-lg px-4 py-1.5 text-sm ${mode === m ? "bg-white font-medium shadow-sm" : "text-slate-500"}`}>
+                {m === "existing" ? "Existing customer" : "New customer"}
+              </button>
+            ))}
+          </div>
+          {mode === "existing" ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <select className="input min-w-64" value={cid} onChange={(e) => { setCustId(e.target.value); setPlantLoc({}); setPick({}); }}>
+                <option value="">Choose customer…</option>
+                {data.customers.map((c) => (
+                  <option key={c.id} value={c.id}>{c.name}</option>
+                ))}
+              </select>
+              {autoCust && !custId && <span className="chip bg-brand-50 text-brand-700">Recognised from {meta.domains.find((d) => autoCust.mail_domains?.toLowerCase().includes(d))}</span>}
+              <Link href="/customers" className="text-xs text-brand-700 hover:underline">Manage customers</Link>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="space-y-1 text-xs font-medium text-slate-600">
+                Customer name
+                <input className="input w-64" placeholder="e.g. Mahindra & Mahindra" value={newCust.name} onChange={(e) => setNewCust({ ...newCust, name: e.target.value })} />
+              </label>
+              <label className="space-y-1 text-xs font-medium text-slate-600">
+                Their mail domain
+                <input className="input w-56" placeholder={meta.domains[0] ?? "mahindra.com"} value={newCust.domains} onChange={(e) => setNewCust({ ...newCust, domains: e.target.value })} />
+              </label>
+              <button className="btn-primary" disabled={pending || !newCust.name.trim()} onClick={createCustomer}>Save customer</button>
+            </div>
+          )}
+        </Step>
+      )}
+
+      {step1 && step2 && (
+        <Step n={3} title="Delivery location" done={step3}>
+          {plants.map((p) => {
+            const id = locFor(p);
+            const l = locs.find((x) => x.id === id);
+            return (
+              <div key={p} className="grid gap-3 rounded-2xl border border-slate-200 p-3 md:grid-cols-[minmax(0,320px)_1fr]">
+                <div className="space-y-1">
+                  {p && <div className="text-xs text-slate-500">Plant in the file: <b className="text-slate-800">{p}</b></div>}
+                  <select className="input w-full" value={newLoc && plantLoc[p] === "__new" ? "__new" : id} onChange={(e) => { setPlantLoc({ ...plantLoc, [p]: e.target.value }); setNewLoc(e.target.value === "__new" ? { ...blankLoc(), plant: p } : null); }}>
+                    <option value="">Choose saved location…</option>
+                    {locs.map((x) => (
+                      <option key={x.id} value={x.id}>{locationName(x)}{x.ship_to ? ` → ship to ${x.ship_to}` : ""}</option>
+                    ))}
+                    <option value="__new">+ Add a new location…</option>
+                  </select>
+                </div>
+                {l ? <LocationCard l={l} customer={cust?.name} /> : !(newLoc && plantLoc[p] === "__new") && <p className="text-sm text-amber-700">Choose where this is delivered.</p>}
+                {newLoc && plantLoc[p] === "__new" && (
+                  <div className="space-y-3 md:col-span-2">
+                    <LocationForm value={newLoc} onChange={setNewLoc} />
+                    <button className="btn-primary" disabled={pending || !newLoc.city.trim()} onClick={() => createLocation(p)}>Save location</button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {!locs.length && !newLoc && (
+            <button className="btn" onClick={() => { setPlantLoc({ ...plantLoc, [plants[0]]: "__new" }); setNewLoc({ ...blankLoc(), plant: plants[0] }); }}>+ Add first location for {cust?.name}</button>
+          )}
+        </Step>
+      )}
+
+      {t && step3 && (
+        <Step n={4} title="Check and confirm">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="chip bg-slate-100 text-slate-700">{t.rows.length} parts</span>
+            <span className="chip bg-brand-50 text-brand-700">{rowInfo.filter((x) => x.state === "linked").length} linked</span>
+            {rowInfo.some((x) => x.state === "check") && <span className="chip bg-amber-50 text-amber-700">{rowInfo.filter((x) => x.state === "check").length} suggested — check</span>}
+            {newParts > 0 && <span className="chip bg-rose-50 text-rose-700">{newParts} new part{newParts > 1 ? "s" : ""} — not in system</span>}
+            <label className="ml-auto flex items-center gap-2 text-xs text-slate-500">
+              Received on
+              <input type="date" className="input py-1" value={received || meta.sent || today()} onChange={(e) => setReceived(e.target.value)} />
+            </label>
+          </div>
+          {t.warnings.map((w, i) => (
+            <p key={i} className="text-xs text-amber-700">⚠ {w}</p>
+          ))}
+          <div className="max-h-[60vh] overflow-auto rounded-xl border border-slate-200">
+            <table className="w-full text-sm">
+              <thead className="sticky top-0 z-10 bg-slate-50 text-left text-xs text-slate-500">
+                <tr>
+                  <th className="p-2">Their part no.</th>
+                  {plants.length > 1 && <th className="p-2">Plant</th>}
+                  <th className="p-2">Our FG</th>
+                  {t.months.map((m, j) => (
+                    <th key={m} className="whitespace-nowrap p-2 text-right">
+                      {ymLabel(m)}
+                      <div className="font-normal text-[10px] text-slate-400">{j === 0 ? "firm" : "tentative"}</div>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rowInfo.map(({ r, chosen, state }, i) => (
+                  <tr key={i} className={`border-t border-slate-100 align-top ${state === "new" ? "bg-rose-50/50" : ""}`}>
+                    <td className="p-2">
+                      <div className="font-mono text-xs font-medium">{r.part}</div>
+                      <div className="max-w-56 text-xs text-slate-500">{r.desc}</div>
+                    </td>
+                    {plants.length > 1 && <td className="p-2 text-xs">{r.plant}</td>}
+                    <td className="p-2">
+                      <select className="input w-60 py-1 text-xs" value={chosen} onChange={(e) => setPick({ ...pick, [i]: e.target.value })}>
+                        <option value="">— New part, not in system —</option>
+                        {data.products.map((p) => (
+                          <option key={p.id} value={p.id}>{p.code} · {p.name}</option>
+                        ))}
+                      </select>
+                      <div className="mt-1">
+                        {state === "linked" && <span className="chip bg-brand-50 text-brand-700">✓ linked</span>}
+                        {state === "check" && <span className="chip bg-amber-50 text-amber-700">suggested: {fg.get(chosen)?.customer ?? ""} — check</span>}
+                        {state === "new" && <span className="chip bg-rose-100 text-rose-700">NEW — tell R&amp;D to create</span>}
+                      </div>
+                    </td>
+                    {t.months.map((m, j) => {
+                      const q = r.qty[j];
+                      const before = now.get(locFor(r.plant) + "|" + partKey(r.part) + "|" + ymIso(m));
+                      const d = q != null && before != null ? q - before : 0;
+                      return (
+                        <td key={m} className={`p-2 text-right tabular-nums ${j === 0 ? "font-semibold" : ""}`}>
+                          {r.cutoff[j] ? <span className="chip bg-slate-100 text-slate-600">Cutoff</span> : q == null ? <span className="text-slate-300">–</span> : fmt(q)}
+                          {d !== 0 && <div className={`text-[10px] ${d > 0 ? "text-brand-700" : "text-rose-600"}`}>{d > 0 ? "+" : ""}{fmt(d)} vs last</div>}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <button className="btn-primary" disabled={pending} onClick={confirmSave}>{pending ? "Saving…" : "Confirm and save requirement"}</button>
+            <span className="text-xs text-slate-500">
+              {cust?.name} → {plants.map((p) => locs.find((l) => l.id === locFor(p))).filter(Boolean).map((l) => locationName(l!)).join(", ")}
+            </span>
+            {msg && <span className="text-sm text-red-600">{msg}</span>}
+          </div>
+        </Step>
+      )}
+    </div>
+  );
+}

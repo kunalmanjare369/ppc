@@ -2,6 +2,7 @@ import "server-only";
 import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
 import type { PlanData, Plan } from "@/lib/engine";
+import type { Customer, CustLocation, CustPart, Schedule, ScheduleLine } from "@/lib/demand";
 
 async function all<T>(q: PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {
   const { data, error } = await q;
@@ -61,3 +62,18 @@ export async function loadMasters() {
   ]);
   return { lines, products, parts };
 }
+
+/** Customers, their locations, part links, every uploaded schedule, and the FG list. */
+export async function loadDemandData() {
+  const sb = await createClient();
+  const [customers, locations, links, schedules, lines, products] = await Promise.all([
+    all<Customer>(sb.from("customers").select("*").order("name")),
+    all<CustLocation>(sb.from("customer_locations").select("*").order("city")),
+    all<CustPart>(sb.from("customer_parts").select("*")),
+    all<Schedule>(sb.from("schedules").select("*").order("received_on", { ascending: false }).order("created_at", { ascending: false })),
+    all<ScheduleLine>(sb.from("schedule_lines").select("*").limit(100000)),
+    all<{ id: string; code: string; name: string; customer: string | null }>(sb.from("products").select("id, code, name, customer").eq("active", true).order("code")),
+  ]);
+  return { customers, locations, links, schedules, lines, products };
+}
+export type DemandData = Awaited<ReturnType<typeof loadDemandData>>;
