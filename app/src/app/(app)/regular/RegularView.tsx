@@ -6,10 +6,13 @@ import { ymOf, ymLabel } from "@/lib/mail-schedule";
 import { fmt } from "@/lib/format";
 import type { DemandData } from "@/lib/data";
 import { PoBox, type Po } from "../rnd/PoBox";
+import { EbomUpload, type Fg } from "../rnd/EbomUpload";
+import type { PartLite } from "@/components/ChildPartsEditor";
 
 const MONTHS = 4;
 
-export function RegularView({ data, pos, hasAi }: { data: DemandData; pos: Po[]; hasAi: boolean }) {
+export function RegularView({ data, pos, hasAi, fgs, parts: childParts }: { data: DemandData; pos: Po[]; hasAi: boolean; fgs: Fg[]; parts: PartLite[] }) {
+  const bomOf = new Map(fgs.map((f) => [f.id, f.bom]));
   const [cust, setCust] = useState("");
   const [q, setQ] = useState("");
   const [only, setOnly] = useState<"" | "nopo">("");
@@ -47,6 +50,9 @@ export function RegularView({ data, pos, hasAi }: { data: DemandData; pos: Po[];
 
   return (
     <div className="space-y-4">
+      <datalist id="part-list">
+        {childParts.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
+      </datalist>
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="card p-4"><div className="text-xs text-slate-500">Regular parts</div><div className="text-2xl font-bold text-slate-900">{all.length}</div></div>
         <div className="card p-4"><div className="text-xs text-slate-500">With customer PO</div><div className="text-2xl font-bold text-emerald-700">{withPo}</div></div>
@@ -108,6 +114,14 @@ export function RegularView({ data, pos, hasAi }: { data: DemandData; pos: Po[];
                           <div className="flex flex-wrap items-start gap-3 rounded-xl bg-slate-50 px-3 py-2">
                             <span className="pt-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Customer PO</span>
                             <div className="min-w-0 flex-1"><PoBox customerId={p.customer_id} custPartNo={p.no} pos={posOf(p.customer_id, p.no)} hasAi={hasAi} stage={dev ? "dev" : "mass"} /></div>
+                          </div>
+                          <div className="mt-2 flex flex-wrap items-start gap-3 rounded-xl bg-slate-50 px-3 py-2">
+                            <span className="pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">EBOM</span>
+                            <div className="min-w-0 flex-1">
+                              <EbomUpload data={data} fgs={fgs} parts={childParts} hasAi={hasAi} pos={pos} target={{ customer_id: p.customer_id, no: p.no }}
+                                label={bomOf.get(p.product_id) ? "⬆ Upload EBOM" : "⬆ Upload EBOM (BOM missing)"}
+                                hint={bomOf.get(p.product_id) ? `BOM in our system: ${bomOf.get(p.product_id)} parts. Upload to replace it if something is missing or wrong.` : "No BOM in our system for this part yet: upload R&D's EBOM to add it."} />
+                            </div>
                           </div>
                         </td>
                       </tr>
