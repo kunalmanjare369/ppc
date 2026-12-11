@@ -7,7 +7,7 @@ export default async function Companies() {
   const [cust, links, prods, bom, parts] = await Promise.all([
     sb.from("customers").select("id, name").order("name"),
     sb.from("customer_parts").select("customer_id, customer_part_no, product_id, description").not("product_id", "is", null),
-    sb.from("products").select("id, code, name, customer, active, description, mfr_part_no, supplier, dev_no, prod_no, added_on, rfg_code, moved_to_fg_on").order("code"),
+    sb.from("products").select("id, code, name, customer, active, description, mfr_part_no, supplier, dev_no, prod_no, added_on, rfg_code, moved_to_fg_on, fg_code, back_to_rfg_on, back_to_rfg_reason").order("code"),
     sb.from("bom").select("product_id, qty, parts(code, name, supplier, uom)").limit(100000),
     sb.from("parts").select("code, name, supplier, uom").order("code").limit(100000),
   ]);

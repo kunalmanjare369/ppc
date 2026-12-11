@@ -1,14 +1,14 @@
 "use client";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { editPart, deletePart, moveToFg, type PartEdit } from "./actions";
+import { editPart, deletePart, moveToFg, moveToRfg, type PartEdit } from "./actions";
 import { ChildPartsEditor, blankChild, childLines, type ChildRow, type PartLite } from "@/components/ChildPartsEditor";
 import { fgStage } from "@/lib/ebom";
 
 export type Part = {
   id: string; code: string; name: string; customer: string | null; active: boolean; description: string | null;
   mfr_part_no: string | null; supplier: string | null; dev_no: string | null; prod_no: string | null; added_on: string | null; bom: number;
-  rfg_code?: string | null; moved_to_fg_on?: string | null;
+  rfg_code?: string | null; moved_to_fg_on?: string | null; fg_code?: string | null; back_to_rfg_on?: string | null; back_to_rfg_reason?: string | null;
 };
 export type Link = { customer_id: string; customer_part_no: string; product_id: string; description: string | null };
 type Row = { key: string; company: string; custNo: string | null; custDesc: string | null; p: Part };
@@ -26,6 +26,17 @@ export function PartsByCompany({ customers, links, parts, bomOf, childParts }: {
   const [ed, setEd] = useState<(Omit<PartEdit, "children"> & { rowKey: string }) | null>(null);
   const [kids, setKids] = useState<ChildRow[]>([]);
   const [msg, setMsg] = useState("");
+  const [back, setBack] = useState<{ from: string; code: string; reason: string; show: boolean } | null>(null);
+  const goBack = () =>
+    ed && back &&
+    start(async () => {
+      const res = await moveToRfg(ed.id, back.code, back.reason);
+      if (!res.ok) return setMsg("Error: " + res.error);
+      setEd(null);
+      setBack(null);
+      setMsg(`${back.from} moved back to development as ${res.code}.`);
+      router.refresh();
+    });
   const [mv, setMv] = useState<{ id: string; from: string; name: string; bom: number; code: string } | null>(null);
   const move = () =>
     mv &&
@@ -39,6 +50,8 @@ export function PartsByCompany({ customers, links, parts, bomOf, childParts }: {
   const [pending, start] = useTransition();
   const router = useRouter();
   const open = (r: Row) => {
+    const c = r.p.code.trim().replace(/^'+/, "").toUpperCase();
+    setBack(stageOf(c) === "fg" ? { from: c, code: r.p.rfg_code || c.replace(/^FG/, "RFG"), reason: "", show: false } : null);
     setKids(bomOf[r.p.id]?.length ? bomOf[r.p.id].map((k) => ({ ...k })) : [blankChild()]);
     setEd({
       rowKey: r.p.id + (r.custNo ?? ""), id: r.p.id, code: r.p.code, name: r.p.name, description: r.p.description ?? "", mfr_part_no: r.p.mfr_part_no ?? "",
@@ -136,6 +149,40 @@ export function PartsByCompany({ customers, links, parts, bomOf, childParts }: {
                             <button className="btn-primary" disabled={pending || !ed.code.trim() || !ed.name.trim()} onClick={save}>{pending ? "Saving…" : "Save"}</button>
                             <button className="btn" onClick={() => setEd(null)}>Cancel</button>
 </div>
+                          {back && (
+                            <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50/60 p-3">
+                              {!back.show ? (
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="text-xs text-amber-900">This part is in mass production (FG). Problem found? You can shift it back to development.</span>
+                                  <button className="rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700" onClick={() => setBack({ ...back, show: true })}>← Move back to RFG</button>
+                                </div>
+                              ) : (
+                                <div className="space-y-2">
+                                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                                    Move back to RFG (development)
+                                    <span className="chip bg-emerald-50 font-mono text-emerald-800">{back.from}</span><span className="text-slate-400">→</span>
+                                    <span className="chip bg-amber-100 font-mono text-amber-900">{back.code.trim().toUpperCase() || "RFG…"}</span>
+                                  </div>
+                                  <div className="grid gap-2 sm:grid-cols-2">
+                                    <label className="space-y-1 text-xs font-medium text-slate-600">
+                                      RFG code (SAP code)
+                                      <input className="input w-full py-1.5 font-mono text-xs" value={back.code} onChange={(e) => setBack({ ...back, code: e.target.value })} />
+                                    </label>
+                                    <label className="space-y-1 text-xs font-medium text-slate-600 sm:col-span-2">
+                                      Reason for shifting from FG to RFG *
+                                      <textarea autoFocus rows={2} className="input w-full text-sm" placeholder="e.g. Customer changed the design, new trial lot needed" value={back.reason} onChange={(e) => setBack({ ...back, reason: e.target.value })} />
+                                    </label>
+                                  </div>
+                                  {!/^RFG/i.test(back.code.trim()) && <p className="text-xs text-rose-700">The RFG code must start with RFG.</p>}
+                                  <p className="text-xs text-slate-500">Same part: BOM, customer part no., POs, plans and history stay. {back.from} and your reason are kept on the part.</p>
+                                  <div className="flex gap-2">
+                                    <button className="rounded-xl bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-40" disabled={pending || !/^RFG/i.test(back.code.trim()) || back.reason.trim().length < 3} onClick={goBack}>{pending ? "Moving…" : "Yes, move back to RFG"}</button>
+                                    <button className="btn" onClick={() => setBack({ ...back, show: false, reason: "" })}>Cancel</button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          )}
     </div>
   );
 
@@ -217,7 +264,10 @@ export function PartsByCompany({ customers, links, parts, bomOf, childParts }: {
                       </td>
                       <td className="px-3 py-2.5 align-top">
                         <div className="whitespace-nowrap font-mono text-xs font-semibold text-slate-900">{r.p.code}</div>
-                        {r.p.rfg_code && <div className="whitespace-nowrap text-[10px] text-slate-400">was <span className="font-mono">{r.p.rfg_code}</span>{r.p.moved_to_fg_on && ` · moved ${r.p.moved_to_fg_on.split("-").reverse().join(".")}`}</div>}
+                        {r.p.back_to_rfg_on && stageOf(r.p.code) === "rfg" && (
+                          <div className="max-w-56 rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] text-amber-900">↩ back from <span className="font-mono">{r.p.fg_code}</span> · {r.p.back_to_rfg_on.split("-").reverse().join(".")}: <i>{r.p.back_to_rfg_reason}</i></div>
+                        )}
+                        {r.p.rfg_code && stageOf(r.p.code) === "fg" && <div className="whitespace-nowrap text-[10px] text-slate-400">was <span className="font-mono">{r.p.rfg_code}</span>{r.p.moved_to_fg_on && ` · moved ${r.p.moved_to_fg_on.split("-").reverse().join(".")}`}</div>}
                         <div className="text-xs text-slate-600">{r.p.name}</div>
                         <div className="mt-0.5 flex gap-1">
                           {st && <span className={`chip text-[10px] ${st === "Development" ? "bg-amber-50 text-amber-800" : "bg-brand-50 text-brand-700"}`}>{st === "Development" ? "RFG · development" : "FG · mass production"}</span>}

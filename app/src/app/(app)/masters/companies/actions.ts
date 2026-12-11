@@ -85,3 +85,20 @@ export async function moveToFg(id: string, newCode: string) {
   revalidatePath("/", "layout");
   return { ok: true as const, code };
 }
+
+/** FG (mass production) → back to RFG (development), with PPC's reason: same part, the FG code is kept as history. */
+export async function moveToRfg(id: string, newCode: string, reason: string) {
+  const sb = await createClient();
+  const code = clean(newCode).toUpperCase();
+  if (!/^RFG/.test(code)) return { ok: false as const, error: "The new code must start with RFG." };
+  if (clean(reason).length < 3) return { ok: false as const, error: "Write the reason for moving back to RFG." };
+  const { data: p } = await sb.from("products").select("code").eq("id", id).maybeSingle();
+  if (!p) return { ok: false as const, error: "Part not found." };
+  const { error } = await sb.from("products").update({
+    code, fg_code: clean(p.code).toUpperCase(), back_to_rfg_reason: clean(reason),
+    back_to_rfg_on: new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }),
+  }).eq("id", id);
+  if (error) return { ok: false as const, error: error.message.includes("duplicate") ? `${code} is already used by another part.` : error.message };
+  revalidatePath("/", "layout");
+  return { ok: true as const, code };
+}
