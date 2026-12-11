@@ -36,7 +36,7 @@ function Step({ n, title, children, done }: { n: number; title: string; children
   );
 }
 
-export function UploadWizard({ data, hasAi }: { data: DemandData; hasAi: boolean }) {
+export function UploadWizard({ data, hasAi, initialCustomer = "" }: { data: DemandData; hasAi: boolean; initialCustomer?: string }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [text, setText] = useState("");
@@ -45,7 +45,7 @@ export function UploadWizard({ data, hasAi }: { data: DemandData; hasAi: boolean
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
   const [mode, setMode] = useState<"existing" | "new">(data.customers.length ? "existing" : "new");
-  const [custId, setCustId] = useState("");
+  const [custId, setCustId] = useState(initialCustomer);
   const [newCust, setNewCust] = useState({ name: "", domains: "" });
   const [plantLoc, setPlantLoc] = useState<Record<string, string>>({});
   const [newLoc, setNewLoc] = useState<LocDraft | null>(null);

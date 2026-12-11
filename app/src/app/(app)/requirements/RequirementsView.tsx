@@ -70,13 +70,14 @@ export function RequirementsView({ data, plans }: { data: DemandData; plans: Pla
   const groups = new Map<string, typeof rows>();
   rows.forEach((d) => groups.set(d.location_id, [...(groups.get(d.location_id) ?? []), d]));
 
-  const newParts = demand.filter((d) => !fgOf(d));
+  const scoped = demand.filter((d) => (!cust || d.customer_id === cust) && (!loc || d.location_id === loc));
+  const newParts = scoped.filter((d) => !fgOf(d));
   const uniqNew = [...new Map(newParts.map((d) => [d.customer_id + "|" + partKey(d.part), d])).values()];
-  const firstMonthTotal = months[0] ? demand.reduce((s, d) => s + (d.cells.get(months[0])?.qty ?? 0), 0) : 0;
+  const firstMonthTotal = months[0] ? scoped.reduce((s, d) => s + (d.cells.get(months[0])?.qty ?? 0), 0) : 0;
 
   // total by our FG across every customer and location
   const byFg = new Map<string, number[]>();
-  for (const d of demand) {
+  for (const d of scoped) {
     const id = fgOf(d);
     if (!id) continue;
     const row = byFg.get(id) ?? months.map(() => 0);
@@ -122,11 +123,34 @@ export function RequirementsView({ data, plans }: { data: DemandData; plans: Pla
       <datalist id="fg-list">
         {data.products.map((p) => <option key={p.id} value={`${p.code} · ${p.name}`} />)}
       </datalist>
+      <div className="card flex flex-wrap items-end gap-3 border-brand-200 bg-gradient-to-r from-brand-50 to-white p-4">
+        <label className="min-w-56 flex-1 space-y-1">
+          <span className="text-xs font-semibold uppercase tracking-wide text-brand-800">Company (customer)</span>
+          <select className="input w-full text-base font-medium" value={cust} onChange={(e) => { setCust(e.target.value); setLoc(""); }}>
+            <option value="">All companies ({data.customers.length})</option>
+            {data.customers.map((c) => (
+              <option key={c.id} value={c.id}>{c.name}</option>
+            ))}
+          </select>
+        </label>
+        <label className="min-w-56 flex-1 space-y-1">
+          <span className="text-xs font-semibold uppercase tracking-wide text-brand-800">Delivery location</span>
+          <select className="input w-full text-base" value={loc} onChange={(e) => setLoc(e.target.value)}>
+            <option value="">All locations{cust ? ` of ${custName.get(cust)}` : ""}</option>
+            {data.locations.filter((l) => !cust || l.customer_id === cust).map((l) => (
+              <option key={l.id} value={l.id}>{cust ? "" : custName.get(l.customer_id) + " · "}{locationName(l)}</option>
+            ))}
+          </select>
+        </label>
+        <Link href={`/requirements/upload${cust ? "?c=" + cust : ""}`} className="btn-primary py-2.5">+ Add schedule{cust ? ` for ${custName.get(cust)}` : ""}</Link>
+        {(cust || loc) && <button className="btn py-2.5" onClick={() => { setCust(""); setLoc(""); }}>Show all</button>}
+      </div>
+
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <Kpi label="Customers" value={data.customers.length} tone="text-slate-900" />
-        <Kpi label="Delivery locations" value={data.locations.length} tone="text-sky-700" />
-        <Kpi label="Part nos. in demand" value={new Set(demand.map((d) => d.customer_id + partKey(d.part))).size} tone="text-violet-700" />
-        <Kpi label={`Total qty ${months[0] ? ymLabel(ymOf(months[0])) : ""}`} value={fmt(firstMonthTotal)} tone="text-brand-700" sub="all customers, all locations" />
+        <Kpi label={cust ? "Company" : "Customers"} value={cust ? custName.get(cust)! : data.customers.length} tone="text-slate-900" />
+        <Kpi label="Delivery locations" value={data.locations.filter((l) => (!cust || l.customer_id === cust) && (!loc || l.id === loc)).length} tone="text-sky-700" />
+        <Kpi label="Part nos. in demand" value={new Set(scoped.map((d) => d.customer_id + partKey(d.part))).size} tone="text-violet-700" />
+        <Kpi label={`Total qty ${months[0] ? ymLabel(ymOf(months[0])) : ""}`} value={fmt(firstMonthTotal)} tone="text-brand-700" sub={cust ? (loc ? locationName(locById.get(loc)!) : "all its locations") : "all customers, all locations"} />
         <Kpi label="New parts (tell R&D)" value={uniqNew.length} tone={uniqNew.length ? "text-rose-600" : "text-slate-900"} />
       </div>
 
@@ -173,18 +197,6 @@ export function RequirementsView({ data, plans }: { data: DemandData; plans: Pla
 
       <div className="card space-y-3 p-0">
         <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 p-4">
-          <select className="input" value={cust} onChange={(e) => { setCust(e.target.value); setLoc(""); }}>
-            <option value="">All customers</option>
-            {data.customers.map((c) => (
-              <option key={c.id} value={c.id}>{c.name}</option>
-            ))}
-          </select>
-          <select className="input" value={loc} onChange={(e) => setLoc(e.target.value)}>
-            <option value="">All locations</option>
-            {data.locations.filter((l) => !cust || l.customer_id === cust).map((l) => (
-              <option key={l.id} value={l.id}>{custName.get(l.customer_id)} · {locationName(l)}</option>
-            ))}
-          </select>
           <input className="input min-w-48 flex-1" placeholder="Search part no., description, FG…" value={q} onChange={(e) => setQ(e.target.value)} />
           <label className="flex items-center gap-2 text-sm text-slate-600">
             <input type="checkbox" checked={onlyNew} onChange={(e) => setOnlyNew(e.target.checked)} className="accent-rose-600" /> New parts only
