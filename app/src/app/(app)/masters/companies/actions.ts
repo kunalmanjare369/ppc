@@ -44,3 +44,22 @@ export async function editPart(x: PartEdit) {
   revalidatePath("/", "layout");
   return { ok: true as const };
 }
+
+/**
+ * Delete a part: its BOM and plan rows go with it; the customer's part no. stays (it shows as a new part again
+ * if they still order it). A part with daily production is only made inactive, so production history stays.
+ */
+export async function deletePart(id: string) {
+  const sb = await createClient();
+  const { count } = await sb.from("daily_production").select("id", { count: "exact", head: true }).eq("product_id", id);
+  if (count) {
+    const { error } = await sb.from("products").update({ active: false }).eq("id", id);
+    if (error) return { ok: false as const, error: error.message };
+    revalidatePath("/", "layout");
+    return { ok: true as const, inactive: true };
+  }
+  const { error } = await sb.from("products").delete().eq("id", id);
+  if (error) return { ok: false as const, error: error.message };
+  revalidatePath("/", "layout");
+  return { ok: true as const, inactive: false };
+}

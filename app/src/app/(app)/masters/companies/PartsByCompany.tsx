@@ -1,7 +1,7 @@
 "use client";
-import { useMemo, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { editPart, type PartEdit } from "./actions";
+import { editPart, deletePart, type PartEdit } from "./actions";
 import { fgStage } from "@/lib/ebom";
 
 export type Part = {
@@ -26,6 +26,17 @@ export function PartsByCompany({ customers, links, parts }: { customers: { id: s
       supplier: r.p.supplier ?? "", dev_no: r.p.dev_no ?? "", prod_no: r.p.prod_no ?? "", added_on: r.p.added_on ?? "",
       link: r.key.startsWith("t:") ? null : { customer_id: r.key, old: r.custNo, part_no: r.custNo ?? "", description: r.custDesc ?? "" },
     });
+  const remove = (r: Row) => {
+    const others = rows.filter((x) => x.p.id === r.p.id && x.custNo).map((x) => `${x.company} ${x.custNo}`);
+    if (!confirm(`Delete ${r.p.code} (${r.p.name})?\n\nIts BOM (${r.p.bom} parts) and its rows in plans are deleted too.${others.length ? `\nLinks to ${others.join(", ")} are removed (they will show as new parts if still ordered).` : ""}\nIf it has daily production, it is only made inactive.\n\nThis cannot be undone.`)) return;
+    start(async () => {
+      const res = await deletePart(r.p.id);
+      if (!res.ok) return setMsg("Error: " + res.error);
+      setMsg(res.inactive ? `${r.p.code} has daily production, so it was made inactive instead of deleted.` : `Deleted ${r.p.code}.`);
+      if (ed?.id === r.p.id) setEd(null);
+      router.refresh();
+    });
+  };
   const save = () =>
     ed &&
     start(async () => {
@@ -43,7 +54,7 @@ export function PartsByCompany({ customers, links, parts }: { customers: { id: s
   );
 
   // a part belongs to the company it is linked to (their part no. = ours); unlinked parts go by the customer on the product
-  const rows = useMemo(() => {
+  const rows = (() => {
     const out: Row[] = [];
     const byNorm = new Map(customers.map((c) => [norm(c.name), c]));
     const custById = new Map(customers.map((c) => [c.id, c]));
@@ -56,9 +67,9 @@ export function PartsByCompany({ customers, links, parts }: { customers: { id: s
       }
     }
     return out.sort((a, b) => a.company.localeCompare(b.company) || Number(!a.custNo) - Number(!b.custNo) || a.p.code.localeCompare(b.p.code));
-  }, [customers, links, parts]);
+  })();
 
-  const companies = useMemo(() => {
+  const companies = (() => {
     const m = new Map<string, { key: string; name: string; n: number }>();
     rows.forEach((r) => {
       const c = m.get(r.key) ?? { key: r.key, name: r.company, n: 0 };
@@ -66,7 +77,7 @@ export function PartsByCompany({ customers, links, parts }: { customers: { id: s
       m.set(r.key, c);
     });
     return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
-  }, [rows]);
+  })();
 
   const ql = q.trim().toLowerCase();
   const shown = rows.filter((r) => (!co || r.key === co) && (!ql || [r.custNo, r.custDesc, r.p.code, r.p.name, r.p.description, r.p.mfr_part_no, r.p.supplier, r.p.dev_no, r.p.prod_no].some((x) => x?.toLowerCase().includes(ql))));
@@ -185,7 +196,12 @@ export function PartsByCompany({ customers, links, parts }: { customers: { id: s
                       <td className="px-3 py-2.5 align-top text-xs text-slate-600">{r.p.supplier || <span className="text-slate-300">—</span>}</td>
                       <td className="px-3 py-2.5 text-right align-top text-xs tabular-nums">{r.p.bom ? `${r.p.bom} parts` : <span className="chip bg-amber-50 text-amber-800">No BOM</span>}</td>
                       <td className="whitespace-nowrap px-3 py-2.5 align-top text-xs text-slate-500">{r.p.added_on ?? "—"}</td>
-                      <td className="px-3 py-2.5 align-top"><button className="btn px-2.5 py-1 text-xs" onClick={() => open(r)}>Edit</button></td>
+                      <td className="px-3 py-2.5 align-top">
+                        <div className="flex gap-1.5">
+                          <button className="btn px-2.5 py-1 text-xs" onClick={() => open(r)}>Edit</button>
+                          <button className="btn border-rose-200 px-2.5 py-1 text-xs text-rose-700 hover:bg-rose-50" disabled={pending} onClick={() => remove(r)}>Delete</button>
+                        </div>
+                      </td>
                     </tr>
                   );
                 })}
