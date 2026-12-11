@@ -24,7 +24,9 @@ function Stage({ code }: { code: string }) {
   return s ? <span className={`chip ${s === "Development" ? "bg-amber-50 text-amber-800" : "bg-brand-50 text-brand-700"}`}>{s === "Development" ? "RFG · development" : "FG · mass production"}</span> : null;
 }
 
-export function RndView({ data, fgs, parts, hasAi, pos }: { data: DemandData; fgs: Fg[]; parts: PartLite[]; hasAi: boolean; pos: Po[] }) {
+export type Removal = { product_id: string; part_code: string; part_name: string | null; qty: number | null; reason: string; removed_on: string };
+
+export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: DemandData; fgs: Fg[]; parts: PartLite[]; hasAi: boolean; pos: Po[]; removals: Removal[] }) {
   const posOf = (customer_id: string, no: string) => pos.filter((p) => p.customer_id === customer_id && partKey(p.customer_part_no) === partKey(no));
   const poStage = (code: string) => (/^RFG/i.test(code.trim()) ? "dev" : "mass") as Po["stage"];
   const partCodes = parts.map((p) => p.code);
@@ -33,6 +35,10 @@ export function RndView({ data, fgs, parts, hasAi, pos }: { data: DemandData; fg
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
   const [e, setE] = useState<(Ebom & { file: string }) | null>(null);
+  // child parts deleted from the uploaded EBOM: code → reason (saved as a record with the EBOM)
+  const [gone, setGone] = useState<Record<string, string>>({});
+  const [del, setDel] = useState<{ code: string; name: string; qty: number; unit: string } | null>(null);
+  const [reason, setReason] = useState("");
   const [form, setForm] = useState({ code: "", name: "", customer_id: "", customerPartNo: "" });
   const [cf, setCf] = useState(""); // customer filter
 
@@ -91,6 +97,7 @@ export function RndView({ data, fgs, parts, hasAi, pos }: { data: DemandData; fg
   const count = (id: string) => allNew.filter((n) => n.customer_id === id).length + allWaiting.filter((l) => l.customer_id === id).length + allDone.filter((f) => doneCust(f) === id).length;
 
   const bom = e && bomLines(e);
+  const keep = bom ? bom.lines.filter((l) => !(l.code in gone)) : [];
   const link = e && data.links.find((l) => partKey(l.customer_part_no) === partKey(form.customerPartNo) && (!form.customer_id || l.customer_id === form.customer_id));
   const linkedFg = link?.product_id ? fgById.get(link.product_id) : undefined;
   const sameCode = fgs.find((f) => f.code.toUpperCase() === form.code.trim().toUpperCase());
@@ -100,6 +107,7 @@ export function RndView({ data, fgs, parts, hasAi, pos }: { data: DemandData; fg
     const byPart = data.links.find((l) => partKey(l.customer_part_no) === partKey(x.customerPartNo));
     const byName = data.customers.find((c) => norm(c.name) === norm(x.customer)) ?? data.customers.find((c) => norm(x.customer) && (norm(c.name).includes(norm(x.customer)) || norm(x.customer).includes(norm(c.name))));
     setE({ ...x, file });
+    setGone({});
     setForm({ code: x.fgCode, name: x.product, customer_id: byPart?.customer_id ?? byName?.id ?? "", customerPartNo: x.customerPartNo });
     setMsg("");
   };
@@ -144,11 +152,12 @@ export function RndView({ data, fgs, parts, hasAi, pos }: { data: DemandData; fg
           ebom_ref: [e.doc, e.rev && "Rev " + e.rev, e.date].filter(Boolean).join(" · ") || e.file,
         },
         linked_product_id: linkedFg?.id ?? null,
-        lines: bom.lines,
+        lines: keep,
+        removed: bom.lines.filter((l) => l.code in gone).map((l) => ({ code: l.code, name: l.name, qty: l.qty, reason: gone[l.code] })),
         link: form.customer_id && form.customerPartNo.trim() ? { customer_id: form.customer_id, customer_part_no: link?.customer_part_no ?? form.customerPartNo.trim(), description: link?.description ?? form.name.trim() } : null,
       });
       if (!r.ok) return setMsg("Error: " + r.error);
-      setMsg(`Saved ${form.code}: ${r.bomLines} child parts in the BOM${r.newParts ? `, ${r.newParts} new in Child parts` : ""}${form.customer_id ? `, linked to ${form.customerPartNo}` : ""}.`);
+      setMsg(`Saved ${form.code}: ${r.bomLines} child parts in the BOM${Object.keys(gone).length ? `, ${Object.keys(gone).length} deleted with reason` : ""}${r.newParts ? `, ${r.newParts} new in Child parts` : ""}${form.customer_id ? `, linked to ${form.customerPartNo}` : ""}.`);
       setE(null);
       router.refresh();
     });
@@ -415,25 +424,62 @@ export function RndView({ data, fgs, parts, hasAi, pos }: { data: DemandData; fg
                   <tr><th className="px-3 py-2">S. No.</th><th className="px-3 py-2">SAP code</th><th className="px-3 py-2">Child part</th><th className="px-3 py-2">Make</th><th className="px-3 py-2 text-right">Qty / FG</th><th className="px-3 py-2"></th></tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {bom.lines.map((l) => (
-                    <tr key={l.code}>
-                      <td className="px-3 py-2 text-xs text-slate-400">{l.sno}</td>
-                      <td className="px-3 py-2 font-mono text-xs">{l.code}{l.alt.length > 0 && <div className="text-[11px] text-slate-400">also {l.alt.join(", ")}</div>}</td>
-                      <td className="px-3 py-2">{l.name}</td>
-                      <td className="px-3 py-2 text-xs text-slate-500">{l.make}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{l.qty} <span className="text-xs text-slate-400">{l.unit}</span></td>
-                      <td className="px-3 py-2">{haveCode.has(l.code) ? <span className="chip bg-slate-100 text-slate-600">in system</span> : <span className="chip bg-violet-50 text-violet-700">new part</span>}</td>
+                  {bom.lines.map((l) => {
+                    const g = l.code in gone;
+                    const x = g ? "line-through" : "";
+                    return (
+                    <tr key={l.code} className={g ? "bg-rose-50/60 text-slate-400" : ""}>
+                      <td className={"px-3 py-2 text-xs text-slate-400 " + x}>{l.sno}</td>
+                      <td className="px-3 py-2 font-mono text-xs"><span className={x}>{l.code}</span>{l.alt.length > 0 && <div className="text-[11px] text-slate-400">also {l.alt.join(", ")}</div>}</td>
+                      <td className="px-3 py-2">
+                        <span className={x}>{l.name}</span>
+                        {g && (
+                          <div className="mt-0.5 text-xs text-rose-700">
+                            <b>Deleted:</b> {gone[l.code]}
+                            <button type="button" className="ml-2 font-medium text-brand-700 underline" onClick={() => setGone((m) => Object.fromEntries(Object.entries(m).filter(([c]) => c !== l.code)))}>Undo</button>
+                          </div>
+                        )}
+                      </td>
+                      <td className={"px-3 py-2 text-xs text-slate-500 " + x}>{l.make}</td>
+                      <td className={"px-3 py-2 text-right tabular-nums " + x}>{l.qty} <span className="text-xs text-slate-400">{l.unit}</span></td>
+                      <td className="px-3 py-2">
+                        <div className="flex flex-col items-start gap-1">
+                          {g ? <span className="chip bg-rose-100 text-rose-700">deleted</span> : haveCode.has(l.code) ? <span className="chip bg-slate-100 text-slate-600">in system</span> : <span className="chip bg-violet-50 text-violet-700">new part</span>}
+                          {!g && <button type="button" className="whitespace-nowrap rounded-lg px-2 py-0.5 text-xs font-medium text-rose-600 ring-1 ring-rose-200 hover:bg-rose-50" onClick={() => { setDel(l); setReason(""); }}>🗑 Delete</button>}
+                        </div>
+                      </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
             {bom.skipped.length > 0 && (
               <p className="text-xs text-amber-800">Not added (no SAP code): {bom.skipped.map((s) => `${s.sno} ${s.desc}`).join("; ")}. Add them in <Link className="underline" href="/masters/parts">Child parts</Link> if you plan them.</p>
             )}
+            {del && (
+              <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 p-4" onMouseDown={(x) => x.target === x.currentTarget && setDel(null)}>
+                <div className="w-full max-w-md space-y-3 rounded-2xl bg-white p-5 shadow-2xl">
+                  <div className="text-base font-semibold text-slate-900">Delete this child part?</div>
+                  <div className="rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-900">
+                    <b className="font-mono">{del.code}</b> · {del.name} · {del.qty} {del.unit} per FG
+                  </div>
+                  <label className="block space-y-1 text-xs font-medium text-slate-600">
+                    Reason for deleting *
+                    <textarea autoFocus rows={3} className="input w-full text-sm" placeholder="e.g. Not used in this variant, R&D confirmed by mail" value={reason} onChange={(x) => setReason(x.target.value)} />
+                  </label>
+                  <p className="text-xs text-slate-500">It will not go into the BOM. The reason is kept on record with this EBOM. You can undo until you save.</p>
+                  <div className="flex justify-end gap-2">
+                    <button type="button" className="btn" onClick={() => setDel(null)}>Cancel</button>
+                    <button type="button" className="rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-40" disabled={reason.trim().length < 3}
+                      onClick={() => { setGone({ ...gone, [del.code]: reason.trim() }); setDel(null); }}>Yes, delete</button>
+                  </div>
+                </div>
+              </div>
+            )}
             <div className="flex flex-wrap gap-2">
-              <button className="btn-primary" disabled={pending || !form.code.trim() || !form.name.trim() || !bom.lines.length} onClick={save}>
-                {pending ? "Saving…" : `Create FG, BOM (${bom.lines.length} parts) and link`}
+              <button className="btn-primary" disabled={pending || !form.code.trim() || !form.name.trim() || !keep.length} onClick={save}>
+                {pending ? "Saving…" : `Create FG, BOM (${keep.length} parts) and link`}
               </button>
               <button className="btn" onClick={() => setE(null)}>Cancel</button>
             </div>
@@ -498,7 +544,13 @@ export function RndView({ data, fgs, parts, hasAi, pos }: { data: DemandData; fg
                         <div key={l.customer_id + l.customer_part_no}><span className="font-mono text-xs">{l.customer_part_no}</span> <span className="text-xs text-slate-500">{custName.get(l.customer_id) ?? f.customer}</span></div>
                       ))}
                     </td>
-                    <td className="px-3 py-2"><div className="font-mono text-xs font-semibold">{f.code}</div><div className="text-xs text-slate-600">{f.name}</div><Stage code={f.code} /></td>
+                    <td className="px-3 py-2"><div className="font-mono text-xs font-semibold">{f.code}</div><div className="text-xs text-slate-600">{f.name}</div><Stage code={f.code} />
+                      {removals.filter((r) => r.product_id === f.id).map((r) => (
+                        <div key={r.part_code + r.removed_on} className="mt-1 max-w-72 rounded-lg bg-rose-50 px-2 py-1 text-[11px] text-rose-900">
+                          🗑 <span className="font-mono">{r.part_code}</span> {r.part_name} deleted {r.removed_on.split("-").reverse().join(".")}: <i>{r.reason}</i>
+                        </div>
+                      ))}
+                    </td>
                     <td className="px-3 py-2 font-mono text-xs text-slate-600">{f.dev_no}<div>{f.prod_no}</div></td>
                     <td className="px-3 py-2 text-right tabular-nums">{f.bom ? `${f.bom} parts` : <span className="chip bg-amber-50 text-amber-800">No BOM yet</span>}</td>
                     <td className="px-3 py-2 text-xs text-slate-500">{f.ebom_ref ?? "Part no. from R&D mail: upload the EBOM for the BOM"}</td>

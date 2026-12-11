@@ -9,6 +9,8 @@ export type EbomSave = {
   linked_product_id: string | null;
   lines: { code: string; name: string; make: string; unit: string; qty: number }[];
   link: { customer_id: string; customer_part_no: string; description: string } | null;
+  /** child parts deleted from the EBOM before saving, each with its reason */
+  removed?: { code: string; name: string; qty: number; reason: string }[];
 };
 
 /** R&D EBOM → our FG (new, or the linked one moved to its new code), missing child parts, the BOM, and the customer part link. */
@@ -26,6 +28,11 @@ export async function saveEbom(x: EbomSave) {
 
   if (x.link) {
     const { error } = await sb.from("customer_parts").upsert({ ...x.link, product_id: id });
+    if (error) return fail(error);
+  }
+  const gone = (x.removed ?? []).filter((r) => r.reason.trim());
+  if (gone.length) {
+    const { error } = await sb.from("bom_removals").insert(gone.map((r) => ({ product_id: id, part_code: r.code, part_name: r.name, qty: r.qty, reason: r.reason.trim(), ebom_ref: x.fg.ebom_ref, removed_on: new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) })));
     if (error) return fail(error);
   }
   revalidatePath("/", "layout");
