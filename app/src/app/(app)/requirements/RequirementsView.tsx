@@ -23,20 +23,60 @@ function Kpi({ label, value, tone, sub }: { label: string; value: string | numbe
 }
 
 /** Type part of our code or name, pick from the list, press Link. */
-/** Pick our part from the list, or type its code. A code not in the system (e.g. R&D just mailed it) is added and linked. */
-export function LinkPicker({ products, onLink, disabled }: { products: DemandData["products"]; onLink: (code: string) => void; disabled?: boolean }) {
+export type NewPart = { name: string; description: string; mfr_part_no: string; added_on: string };
+
+/**
+ * Pick our part from the list, or type its code. A code not in the system (e.g. R&D just mailed it)
+ * opens a small form (name, description, manufacturer part no., date) and is added and linked.
+ */
+export function LinkPicker({ products, onLink, disabled, desc = "" }: { products: DemandData["products"]; onLink: (code: string, extra?: NewPart) => void; disabled?: boolean; desc?: string }) {
   const [v, setV] = useState("");
+  const [d, setD] = useState<NewPart | null>(null);
   const t = v.trim();
   const hit = products.find((p) => `${p.code} · ${p.name}` === v || p.code.toUpperCase() === t.toUpperCase());
   const code = hit ? hit.code : t.split(" · ")[0].trim();
-  const go = () => code && (onLink(code), setV(""));
+  const isNew = !!t && !hit;
+  const form = d ?? { name: desc, description: desc, mfr_part_no: "", added_on: new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) };
+  const go = () => {
+    if (!code || (isNew && !form.name.trim())) return;
+    onLink(code, isNew ? form : undefined);
+    setV("");
+    setD(null);
+  };
   return (
-    <div className="space-y-1">
+    <div className="space-y-1.5">
       <div className="flex min-w-72 gap-1.5">
-        <input className="input min-w-0 flex-1 py-1.5 text-xs" list="fg-list" placeholder="Our part no. (pick, or type R&D's number)" value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === "Enter" && go()} />
-        <button className={`${hit ? "btn-primary" : "btn border-violet-300 text-violet-800"} shrink-0 px-3 py-1.5 text-xs`} disabled={!code || disabled} onClick={go}>{hit || !t ? "Link" : "Add & link"}</button>
+        <input className="input min-w-0 flex-1 py-1.5 text-xs" list="fg-list" placeholder="Our part no. (pick, or type R&D's number)" value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !isNew && go()} />
+        {!isNew && <button className="btn-primary shrink-0 px-3 py-1.5 text-xs" disabled={!hit || disabled} onClick={go}>Link</button>}
       </div>
-      {t && <div className={`text-[11px] ${hit ? "text-brand-700" : "text-violet-700"}`}>{hit ? `✓ ${hit.code} · ${hit.name}` : `New: ${code.toUpperCase()} will be added as our FG and linked`}</div>}
+      {hit && <div className="text-[11px] text-brand-700">✓ {hit.code} · {hit.name}</div>}
+      {isNew && (
+        <div className="w-full space-y-2 rounded-xl border border-violet-200 bg-violet-50/60 p-3 sm:w-[26rem]">
+          <div className="text-xs font-semibold text-violet-900">New part <span className="font-mono">{code.toUpperCase()}</span>: add its details</div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="space-y-0.5 text-[11px] font-medium text-slate-600 sm:col-span-2">
+              Part name *
+              <input className="input w-full py-1.5 text-xs" value={form.name} onChange={(e) => setD({ ...form, name: e.target.value })} />
+            </label>
+            <label className="space-y-0.5 text-[11px] font-medium text-slate-600 sm:col-span-2">
+              Description
+              <input className="input w-full py-1.5 text-xs" value={form.description} onChange={(e) => setD({ ...form, description: e.target.value })} />
+            </label>
+            <label className="space-y-0.5 text-[11px] font-medium text-slate-600">
+              Manufacturer part no.
+              <input className="input w-full py-1.5 font-mono text-xs" placeholder="e.g. 190750112100986" value={form.mfr_part_no} onChange={(e) => setD({ ...form, mfr_part_no: e.target.value })} />
+            </label>
+            <label className="space-y-0.5 text-[11px] font-medium text-slate-600">
+              Date
+              <input type="date" className="input w-full py-1.5 text-xs" value={form.added_on} onChange={(e) => setD({ ...form, added_on: e.target.value })} />
+            </label>
+          </div>
+          <div className="flex gap-2">
+            <button className="btn-primary px-3 py-1.5 text-xs" disabled={disabled || !form.name.trim()} onClick={go}>Add &amp; link</button>
+            <button className="btn px-3 py-1.5 text-xs" onClick={() => { setV(""); setD(null); }}>Cancel</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -126,9 +166,9 @@ export function RequirementsView({ data, plans }: { data: DemandData; plans: Pla
     .filter((m) => (!cust || m.customer_id === cust) && (!ql || [m.customer_part_no, m.description, fg.get(m.product_id ?? "")?.code, fg.get(m.product_id ?? "")?.name].some((x) => x?.toLowerCase().includes(ql))))
     .sort((a, b) => Number(!!a.product_id) - Number(!!b.product_id) || (custName.get(a.customer_id) ?? "").localeCompare(custName.get(b.customer_id) ?? "") || a.customer_part_no.localeCompare(b.customer_part_no));
 
-  const linkTo = (customer_id: string, customer_part_no: string, description: string, code: string) =>
+  const linkTo = (customer_id: string, customer_part_no: string, description: string, code: string, extra?: NewPart) =>
     start(async () => {
-      const r = await linkByCode({ customer_id, customer_part_no, description, code });
+      const r = await linkByCode({ customer_id, customer_part_no, description, code, extra });
       setMsg(r.ok ? `${r.created ? "Added and linked" : "Linked"}: ${customer_part_no} = ${r.code}.` : "Error: " + r.error);
       if (r.ok) router.refresh();
     });
@@ -320,7 +360,7 @@ export function RequirementsView({ data, plans }: { data: DemandData; plans: Pla
                     ) : (
                       <span className="chip bg-amber-100 text-amber-800">Waiting: send to R&amp;D</span>
                     )}
-                    {!p && <LinkPicker products={data.products} disabled={pending} onLink={(code) => linkTo(l.sched.customer_id, l.customer_part_no, l.description ?? "", code)} />}
+                    {!p && <LinkPicker products={data.products} disabled={pending} desc={l.description ?? ""} onLink={(code, extra) => linkTo(l.sched.customer_id, l.customer_part_no, l.description ?? "", code, extra)} />}
                   </div>
                 </div>
               );

@@ -51,7 +51,7 @@ export async function saveEbom(x: EbomSave) {
 }
 
 /** Customer part no. = our part no. typed by hand (e.g. the number R&D mailed): link it, creating the FG if it is new. */
-export async function linkByCode(x: { customer_id: string; customer_part_no: string; description: string; code: string }) {
+export async function linkByCode(x: { customer_id: string; customer_part_no: string; description: string; code: string; extra?: { name: string; description: string; mfr_part_no: string; added_on: string } }) {
   const sb = await createClient();
   const code = x.code.trim().toUpperCase();
   if (!code) return { ok: false as const, error: "Type our part no." };
@@ -60,7 +60,11 @@ export async function linkByCode(x: { customer_id: string; customer_part_no: str
   if (!id) {
     const { data: cust } = await sb.from("customers").select("name").eq("id", x.customer_id).maybeSingle();
     id = crypto.randomUUID();
-    const { error } = await sb.from("products").insert({ id, code, name: x.description.trim() || code, customer: cust?.name ?? null, customer_part_no: x.customer_part_no, active: true });
+    const e = x.extra;
+    const { error } = await sb.from("products").insert({
+      id, code, name: e?.name.trim() || x.description.trim() || code, customer: cust?.name ?? null, customer_part_no: x.customer_part_no, active: true,
+      description: e?.description.trim() || x.description.trim() || null, mfr_part_no: e?.mfr_part_no.trim() || null, ...(e?.added_on ? { added_on: e.added_on } : {}),
+    });
     if (error) return { ok: false as const, error: error.message };
   }
   const { error } = await sb.from("customer_parts").upsert({ customer_id: x.customer_id, customer_part_no: x.customer_part_no, description: x.description || null, product_id: id });
