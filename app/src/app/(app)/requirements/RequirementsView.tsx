@@ -23,62 +23,140 @@ function Kpi({ label, value, tone, sub }: { label: string; value: string | numbe
 }
 
 /** Type part of our code or name, pick from the list, press Link. */
-export type NewPart = { name: string; description: string; mfr_part_no: string; supplier: string; added_on: string };
+export type ChildRow = { code: string; name: string; qty: string; unit: string; make: string };
+export type NewPart = { name: string; description: string; mfr_part_no: string; supplier: string; added_on: string; children: { code: string; name: string; qty: number; unit: string; make: string }[] };
+export type PartLite = { code: string; name: string; supplier: string | null; uom: string };
+const blankChild = (): ChildRow => ({ code: "", name: "", qty: "1", unit: "Nos", make: "" });
 
 /**
- * Pick our part from the list, or type its code. A code not in the system (e.g. R&D just mailed it)
- * opens a small form (name, description, manufacturer part no., date) and is added and linked.
+ * Pick our part from the list, or type its code. A code not in the system (e.g. R&D just mailed it) opens a form:
+ * R&D's description, name, manufacturer part no., supplier, date, and its child parts (BOM), as many rows as needed.
  */
-export function LinkPicker({ products, onLink, disabled, desc = "" }: { products: DemandData["products"]; onLink: (code: string, extra?: NewPart) => void; disabled?: boolean; desc?: string }) {
+export function LinkPicker({ products, onLink, disabled, desc = "", parts = [] }: { products: DemandData["products"]; onLink: (code: string, extra?: NewPart) => void; disabled?: boolean; desc?: string; parts?: PartLite[] }) {
   const [v, setV] = useState("");
-  const [d, setD] = useState<NewPart | null>(null);
+  const [d, setD] = useState<Omit<NewPart, "children"> | null>(null);
+  const [kids, setKids] = useState<ChildRow[]>([blankChild()]);
+  const [open, setOpen] = useState(false);
   const t = v.trim();
   const hit = products.find((p) => `${p.code} · ${p.name}` === v || p.code.toUpperCase() === t.toUpperCase());
   const code = hit ? hit.code : t.split(" · ")[0].trim();
   const isNew = !!t && !hit;
   const form = d ?? { name: desc, description: desc, mfr_part_no: "", supplier: "", added_on: new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) };
+  const known = new Map(parts.map((p) => [p.code.toUpperCase(), p]));
+  const filled = kids.filter((k) => k.code.trim());
+  const reset = () => { setV(""); setD(null); setKids([blankChild()]); setOpen(false); };
   const go = () => {
     if (!code || (isNew && !form.name.trim())) return;
-    onLink(code, isNew ? form : undefined);
-    setV("");
-    setD(null);
+    onLink(code, isNew ? { ...form, children: filled.map((k) => ({ code: k.code.trim(), name: k.name.trim(), qty: Number(k.qty) || 0, unit: k.unit.trim() || "Nos", make: k.make.trim() })) } : undefined);
+    reset();
   };
+  // typing a known child code fills name, supplier and unit
+  const setKid = (i: number, k: Partial<ChildRow>) =>
+    setKids(kids.map((x, j) => {
+      if (j !== i) return x;
+      const n = { ...x, ...k };
+      const p = k.code !== undefined ? known.get(k.code.trim().replace(/^'+/, "").toUpperCase()) : undefined;
+      return p ? { ...n, name: n.name || p.name, make: n.make || (p.supplier ?? ""), unit: p.uom || n.unit } : n;
+    }));
+  // paste rows from Excel: code, name, qty, supplier
+  const paste = (i: number, e: React.ClipboardEvent<HTMLInputElement>) => {
+    const text = e.clipboardData.getData("text");
+    if (!/[\t\n]/.test(text.trim())) return;
+    e.preventDefault();
+    const rows = text.trim().split(/\r?\n/).map((l) => l.split("\t").map((c) => c.trim().replace(/^'+/, "")));
+    const add = rows.filter((r) => r[0]).map((r): ChildRow => {
+      const p = known.get(r[0].toUpperCase());
+      return { code: r[0], name: r[1] || p?.name || "", qty: r[2] && !isNaN(Number(r[2])) ? r[2] : "1", unit: p?.uom || "Nos", make: r[3] || p?.supplier || "" };
+    });
+    setKids([...kids.slice(0, i), ...add, ...kids.slice(i + 1)].filter((k, j, a) => k.code.trim() || j === a.length - 1));
+  };
+  const lbl = "space-y-0.5 text-[11px] font-medium text-slate-600";
   return (
     <div className="space-y-1.5">
       <div className="flex min-w-72 gap-1.5">
-        <input className="input min-w-0 flex-1 py-1.5 text-xs" list="fg-list" placeholder="Our part no. (pick, or type R&D's number)" value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !isNew && go()} />
-        {!isNew && <button className="btn-primary shrink-0 px-3 py-1.5 text-xs" disabled={!hit || disabled} onClick={go}>Link</button>}
+        <input className="input min-w-0 flex-1 py-1.5 text-xs" list="fg-list" placeholder="Our part no. (pick, or type R&D's number)" value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (isNew ? setOpen(true) : go())} />
+        {isNew ? (
+          <button className="btn shrink-0 border-violet-300 px-3 py-1.5 text-xs text-violet-800" disabled={disabled} onClick={() => setOpen(true)}>New part…</button>
+        ) : (
+          <button className="btn-primary shrink-0 px-3 py-1.5 text-xs" disabled={!hit || disabled} onClick={go}>Link</button>
+        )}
       </div>
       {hit && <div className="text-[11px] text-brand-700">✓ {hit.code} · {hit.name}</div>}
-      {isNew && (
-        <div className="w-full space-y-2 rounded-xl border border-violet-200 bg-violet-50/60 p-3 sm:w-[26rem]">
-          <div className="text-xs font-semibold text-violet-900">New part <span className="font-mono">{code.toUpperCase()}</span>: add its details</div>
+      {isNew && !open && <div className="text-[11px] text-violet-700">Not in the system: press New part… to add its details and child parts</div>}
+      {isNew && open && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 p-4" onMouseDown={(e) => e.target === e.currentTarget && setOpen(false)}>
+        <div className="max-h-[92vh] w-full max-w-3xl space-y-3 overflow-auto rounded-2xl bg-white p-5 shadow-2xl">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="text-base font-semibold text-slate-900">New part <span className="rounded-md bg-violet-50 px-1.5 font-mono text-violet-800 ring-1 ring-violet-200">{code.toUpperCase()}</span></div>
+              <div className="text-xs text-slate-500">Details and child parts from R&amp;D. Saved as our FG with its BOM, and linked.</div>
+            </div>
+            <button type="button" className="grid h-8 w-8 place-items-center rounded-full text-slate-400 hover:bg-slate-100" title="Close" onClick={() => setOpen(false)}>✕</button>
+          </div>
+          <label className={lbl + " block"}>
+            Description (given by R&amp;D)
+            <textarea className="input w-full py-1.5 text-xs" rows={2} value={form.description} onChange={(e) => setD({ ...form, description: e.target.value })} />
+          </label>
           <div className="grid gap-2 sm:grid-cols-2">
-            <label className="space-y-0.5 text-[11px] font-medium text-slate-600 sm:col-span-2">
+            <label className={lbl + " sm:col-span-2"}>
               Part name *
               <input className="input w-full py-1.5 text-xs" value={form.name} onChange={(e) => setD({ ...form, name: e.target.value })} />
             </label>
-            <label className="space-y-0.5 text-[11px] font-medium text-slate-600 sm:col-span-2">
-              Description
-              <input className="input w-full py-1.5 text-xs" value={form.description} onChange={(e) => setD({ ...form, description: e.target.value })} />
-            </label>
-            <label className="space-y-0.5 text-[11px] font-medium text-slate-600">
+            <label className={lbl}>
               Manufacturer part no.
               <input className="input w-full py-1.5 font-mono text-xs" placeholder="e.g. 190750112100986" value={form.mfr_part_no} onChange={(e) => setD({ ...form, mfr_part_no: e.target.value })} />
             </label>
-            <label className="space-y-0.5 text-[11px] font-medium text-slate-600">
+            <label className={lbl}>
               Supplier name
               <input className="input w-full py-1.5 text-xs" value={form.supplier} onChange={(e) => setD({ ...form, supplier: e.target.value })} />
             </label>
-            <label className="space-y-0.5 text-[11px] font-medium text-slate-600">
+            <label className={lbl}>
               Date
               <input type="date" className="input w-full py-1.5 text-xs" value={form.added_on} onChange={(e) => setD({ ...form, added_on: e.target.value })} />
             </label>
           </div>
-          <div className="flex gap-2">
-            <button className="btn-primary px-3 py-1.5 text-xs" disabled={disabled || !form.name.trim()} onClick={go}>Add &amp; link</button>
-            <button className="btn px-3 py-1.5 text-xs" onClick={() => { setV(""); setD(null); }}>Cancel</button>
+
+          <div className="space-y-1.5 rounded-xl border border-violet-200 bg-violet-50/40 p-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div className="text-xs font-semibold text-slate-800">Child parts (BOM) <span className="font-normal text-slate-500">· {filled.length} added</span></div>
+              <div className="text-[11px] text-slate-500">Tip: paste rows from Excel into a code box (code, name, qty, supplier)</div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[36rem] text-xs">
+                <thead className="text-left text-[10px] uppercase tracking-wide text-slate-400">
+                  <tr><th className="w-6 py-1"></th><th className="py-1 pr-1">Child part code</th><th className="py-1 pr-1">Name</th><th className="w-16 py-1 pr-1">Qty / FG</th><th className="w-16 py-1 pr-1">Unit</th><th className="py-1 pr-1">Supplier</th><th className="w-6"></th></tr>
+                </thead>
+                <tbody>
+                  {kids.map((k, i) => {
+                    const isKnown = known.has(k.code.trim().replace(/^'+/, "").toUpperCase());
+                    return (
+                      <tr key={i}>
+                        <td className="py-0.5 text-[10px] text-slate-400">{i + 1}</td>
+                        <td className="py-0.5 pr-1">
+                          <input className={`input w-full py-1 font-mono text-xs ${k.code.trim() ? (isKnown ? "ring-1 ring-brand-300" : "ring-1 ring-violet-300") : ""}`} list="part-list" placeholder="e.g. A72SW01588" value={k.code} onChange={(e) => setKid(i, { code: e.target.value })} onPaste={(e) => paste(i, e)} title={k.code.trim() ? (isKnown ? "In Child parts" : "New child part: will be added") : ""} />
+                        </td>
+                        <td className="py-0.5 pr-1"><input className="input w-full py-1 text-xs" value={k.name} onChange={(e) => setKid(i, { name: e.target.value })} /></td>
+                        <td className="py-0.5 pr-1"><input className="input w-full py-1 text-right text-xs" inputMode="decimal" value={k.qty} onChange={(e) => setKid(i, { qty: e.target.value })} /></td>
+                        <td className="py-0.5 pr-1"><input className="input w-full py-1 text-xs" value={k.unit} onChange={(e) => setKid(i, { unit: e.target.value })} /></td>
+                        <td className="py-0.5 pr-1"><input className="input w-full py-1 text-xs" value={k.make} onChange={(e) => setKid(i, { make: e.target.value })} /></td>
+                        <td className="py-0.5">
+                          <button type="button" className="grid h-6 w-6 place-items-center rounded-full text-slate-400 hover:bg-rose-50 hover:text-rose-600" title="Remove row" onClick={() => setKids(kids.length > 1 ? kids.filter((_, j) => j !== i) : [blankChild()])}>✕</button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <button type="button" className="btn border-dashed border-violet-300 px-3 py-1 text-xs text-violet-800" onClick={() => setKids([...kids, blankChild()])}>+ Add child part</button>
+            {filled.some((k) => !(Number(k.qty) > 0)) && <div className="text-[11px] text-amber-700">Rows with qty 0 or blank are skipped.</div>}
           </div>
+
+          <div className="flex gap-2">
+            <button className="btn-primary px-3 py-1.5 text-xs" disabled={disabled || !form.name.trim()} onClick={go}>Add &amp; link{filled.length ? ` with ${filled.length} child part${filled.length > 1 ? "s" : ""}` : ""}</button>
+            <button className="btn px-3 py-1.5 text-xs" onClick={reset}>Cancel</button>
+          </div>
+        </div>
         </div>
       )}
     </div>

@@ -1,13 +1,14 @@
 import { createClient } from "@/lib/supabase/server";
 import { loadDemandData } from "@/lib/data";
 import { RndView, type Fg } from "./RndView";
+import type { PartLite } from "../requirements/RequirementsView";
 
 export default async function Rnd() {
   const sb = await createClient();
   const [d, fgs, parts, bom] = await Promise.all([
     loadDemandData(),
     sb.from("products").select("id, code, name, customer, customer_part_no, dev_no, prod_no, ebom_ref").order("code"),
-    sb.from("parts").select("code").limit(100000),
+    sb.from("parts").select("code, name, supplier, uom").order("code").limit(100000),
     sb.from("bom").select("product_id").limit(100000),
   ]);
   const n = new Map<string, number>();
@@ -21,7 +22,7 @@ export default async function Rnd() {
       <RndView
         data={d}
         fgs={((fgs.data ?? []) as Omit<Fg, "bom">[]).map((f) => ({ ...f, bom: n.get(f.id) ?? 0 }))}
-        partCodes={(parts.data ?? []).map((p) => p.code as string)}
+        parts={(parts.data ?? []) as PartLite[]}
         hasAi={!!process.env.GEMINI_API_KEY}
       />
     </div>

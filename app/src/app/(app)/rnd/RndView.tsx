@@ -10,7 +10,7 @@ import { latestDemand, locationName, partKey } from "@/lib/demand";
 import { ymOf, ymLabel } from "@/lib/mail-schedule";
 import { fmt } from "@/lib/format";
 import { followLevel, LEVEL_ORDER, type Level } from "@/lib/followup";
-import { LinkPicker, type NewPart } from "../requirements/RequirementsView";
+import { LinkPicker, type NewPart, type PartLite } from "../requirements/RequirementsView";
 import type { DemandData } from "@/lib/data";
 
 export type Fg = { id: string; code: string; name: string; customer: string | null; customer_part_no: string | null; dev_no: string | null; prod_no: string | null; ebom_ref: string | null; bom: number };
@@ -23,7 +23,8 @@ function Stage({ code }: { code: string }) {
   return s ? <span className={`chip ${s === "Development" ? "bg-amber-50 text-amber-800" : "bg-brand-50 text-brand-700"}`}>{s === "Development" ? "RFG · development" : "FG · mass production"}</span> : null;
 }
 
-export function RndView({ data, fgs, partCodes, hasAi }: { data: DemandData; fgs: Fg[]; partCodes: string[]; hasAi: boolean }) {
+export function RndView({ data, fgs, parts, hasAi }: { data: DemandData; fgs: Fg[]; parts: PartLite[]; hasAi: boolean }) {
+  const partCodes = parts.map((p) => p.code);
   const router = useRouter();
   const [pending, start] = useTransition();
   const [busy, setBusy] = useState("");
@@ -264,7 +265,7 @@ export function RndView({ data, fgs, partCodes, hasAi }: { data: DemandData; fgs
                         <button className="btn shrink-0 border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-50" disabled={pending} onClick={() => followUp([f], `Followed up ${l.customer_part_no}.`)}>Followed up ✓</button>
                       </div>
                       <div className="w-full sm:w-auto">
-                        <LinkPicker products={data.products} disabled={pending} desc={l.description ?? ""} onLink={(code, extra) => linkTo(l.customer_id, l.customer_part_no, l.description ?? "", code, extra)} />
+                        <LinkPicker products={data.products} parts={parts} disabled={pending} desc={l.description ?? ""} onLink={(code, extra) => linkTo(l.customer_id, l.customer_part_no, l.description ?? "", code, extra)} />
                       </div>
                     </div>
                   );
@@ -286,6 +287,9 @@ export function RndView({ data, fgs, partCodes, hasAi }: { data: DemandData; fgs
         {cf && <button className="btn" onClick={() => setCf("")}>Show all</button>}
         <p className="pb-2 text-xs text-slate-500">Lists below are sorted customer-wise.</p>
       </div>
+      <datalist id="part-list">
+        {parts.map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}
+      </datalist>
       <datalist id="fg-list">
         {data.products.map((p) => <option key={p.id} value={`${p.code} · ${p.name}`} />)}
       </datalist>
@@ -330,7 +334,7 @@ export function RndView({ data, fgs, partCodes, hasAi }: { data: DemandData; fgs
                       <button className="btn border-sky-300 text-sky-800" disabled={pending} onClick={() => sendRnd([n])}>Send to R&amp;D</button>
                       <div>
                         <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-slate-400">Already exists? Link to our part</div>
-                        <LinkPicker products={data.products} disabled={pending} desc={n.desc} onLink={(code, extra) => linkTo(n.customer_id, n.part, n.desc, code, extra)} />
+                        <LinkPicker products={data.products} parts={parts} disabled={pending} desc={n.desc} onLink={(code, extra) => linkTo(n.customer_id, n.part, n.desc, code, extra)} />
                       </div>
                     </div>
                   </div>
@@ -447,7 +451,7 @@ export function RndView({ data, fgs, partCodes, hasAi }: { data: DemandData; fgs
                 </div>
                 <div className="w-full sm:w-auto">
                   <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-slate-400">R&amp;D mailed the part no.? Add it</div>
-                  <LinkPicker products={data.products} disabled={pending} desc={l.description ?? ""} onLink={(code, extra) => linkTo(l.customer_id, l.customer_part_no, l.description ?? "", code, extra)} />
+                  <LinkPicker products={data.products} parts={parts} disabled={pending} desc={l.description ?? ""} onLink={(code, extra) => linkTo(l.customer_id, l.customer_part_no, l.description ?? "", code, extra)} />
                 </div>
                 {followOf.get(l.customer_id + "|" + l.customer_part_no)?.level === "done" ? <span className="chip bg-emerald-50 text-emerald-700">Followed up today</span> : <span className="chip bg-amber-50 text-amber-800">Follow-up due</span>}
                 <button className="text-xs text-slate-400 hover:text-rose-600 hover:underline" onClick={() => unsend(l.customer_id, l.customer_part_no)}>Remove from R&amp;D list</button>
