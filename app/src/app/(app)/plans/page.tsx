@@ -29,7 +29,7 @@ export default async function Plans() {
                 return (
                   <tr key={p.id}>
                     <td>
-                      <Link href={`/plans/${p.id}`} className="font-medium text-indigo-700 hover:underline">{p.name}</Link>
+                      <Link href={`/plans/${p.id}`} className="font-medium text-brand-700 hover:underline">{p.name}</Link>
                     </td>
                     <td>{m[0]} – {m[m.length - 1]}</td>
                     <td>{p.working_days.join(" / ")}</td>
@@ -40,7 +40,7 @@ export default async function Plans() {
               })}
               {!plans.length && (
                 <tr>
-                  <td colSpan={5} className="py-6 text-center text-slate-500">No plans yet. <Link href="/import" className="text-indigo-700">Import your Excel</Link> or create one.</td>
+                  <td colSpan={5} className="py-6 text-center text-slate-500">No plans yet. <Link href="/import" className="text-brand-700">Import your Excel</Link> or create one.</td>
                 </tr>
               )}
             </tbody>

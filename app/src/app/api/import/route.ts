@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { createClient, LOGIN_OFF } from "@/lib/supabase/server";
 import { parseWorkbooks, saveImport } from "@/lib/excel-import";
 
 export async function POST(req: Request) {
   const sb = await createClient();
-  const { data } = await sb.auth.getUser();
+  const { data } = LOGIN_OFF ? { data: { user: true } } : await sb.auth.getUser();
   if (!data.user) return NextResponse.json({ error: "Sign in first" }, { status: 401 });
   const form = await req.formData();
   const files = form.getAll("files").filter((f): f is File => f instanceof File && f.size > 0);

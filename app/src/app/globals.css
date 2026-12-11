@@ -5,38 +5,67 @@
   --font-mono: var(--font-geist-mono);
 }
 
-body { background: #f6f7f9; color: #0f172a; font-family: var(--font-geist-sans), system-ui, sans-serif; }
+/* PPC Desk colours: forest green brand, warm green-grey neutrals (slate is re-tuned so every page follows) */
+@theme {
+  --color-brand-50: #effaf3;
+  --color-brand-100: #d8f3e1;
+  --color-brand-200: #b3e6c6;
+  --color-brand-300: #7fd2a3;
+  --color-brand-400: #48b77c;
+  --color-brand-500: #259a5f;
+  --color-brand-600: #177c4b;
+  --color-brand-700: #13633e;
+  --color-brand-800: #124f33;
+  --color-brand-900: #0f412b;
+  --color-brand-950: #0a2a1e;
+  --color-slate-50: #f6f8f7;
+  --color-slate-100: #eef2f0;
+  --color-slate-200: #e1e7e4;
+  --color-slate-300: #c9d2cd;
+  --color-slate-400: #94a19a;
+  --color-slate-500: #66736c;
+  --color-slate-600: #4b5751;
+  --color-slate-700: #36413b;
+  --color-slate-800: #232c27;
+  --color-slate-900: #151c18;
+  --color-slate-950: #0b100d;
+  /* chart series (validated: colour-blind safe pair on white) */
+  --color-series-1: #5cc08a;
+  --color-series-2: #1a7f4e;
+}
+
+body { background: #eef2ef; color: #151c18; font-family: var(--font-geist-sans), system-ui, sans-serif; }
 
 @layer components {
-  .btn { @apply inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50; }
-  .btn-primary { @apply inline-flex items-center gap-1 rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40; }
-  .btn-danger { @apply inline-flex items-center rounded-md border border-red-300 bg-white px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50; }
-  .input { @apply rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100; }
-  .card { @apply rounded-lg border border-slate-200 bg-white p-4; }
-  .h1 { @apply text-xl font-semibold text-slate-900; }
+  .btn { @apply inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-slate-50 disabled:opacity-50; }
+  .btn-primary { @apply inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand-800 px-3.5 py-2 text-sm font-medium text-white shadow-sm transition hover:bg-brand-900 disabled:opacity-40; }
+  .btn-danger { @apply inline-flex items-center justify-center rounded-xl border border-red-200 bg-white px-3.5 py-2 text-sm font-medium text-red-700 transition hover:bg-red-50; }
+  .input { @apply rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm transition placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-100; }
+  .card { @apply rounded-2xl border border-slate-200/70 bg-white p-5 shadow-[0_1px_2px_rgba(16,40,28,0.04),0_4px_16px_-8px_rgba(16,40,28,0.08)]; }
+  .h1 { @apply text-2xl font-bold tracking-tight text-slate-900; }
   .muted { @apply text-sm text-slate-500; }
-  .chip { @apply inline-block rounded px-1.5 py-0.5 text-xs font-medium; }
+  .chip { @apply inline-block rounded-full px-2 py-0.5 text-xs font-medium; }
 }
 
 /* Spreadsheet table */
 .grid-table { border-collapse: separate; border-spacing: 0; font-size: 12.5px; width: max-content; min-width: 100%; }
-.grid-table th { position: sticky; top: 0; background: #f1f5f9; color: #334155; font-weight: 600; text-align: center; padding: 6px 8px; border-bottom: 1px solid #cbd5e1; border-right: 1px solid #e2e8f0; white-space: nowrap; z-index: 3; }
+.grid-table th { position: sticky; top: 0; background: #f3f6f4; color: #36413b; font-weight: 600; text-align: center; padding: 6px 8px; border-bottom: 1px solid #dbe3de; border-right: 1px solid #e7ece9; white-space: nowrap; z-index: 3; }
 .grid-table thead tr:nth-child(2) th { top: 29px; }
-.grid-table th.grp { background: #e2e8f0; color: #1e293b; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; border-right: 2px solid #cbd5e1; }
-.grid-table th.grp.empty { background: #f1f5f9; }
-.grid-table td { padding: 3px 8px; border-bottom: 1px solid #eef2f6; border-right: 1px solid #f1f5f9; white-space: nowrap; background: white; }
+.grid-table th.grp { background: #e4ede7; color: #124f33; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; border-right: 2px solid #d3ddd7; }
+.grid-table th.grp.empty { background: #f3f6f4; }
+.grid-table td { padding: 3px 8px; border-bottom: 1px solid #edf1ee; border-right: 1px solid #f2f5f3; white-space: nowrap; background: white; }
 .grid-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .grid-table td.sticky-col, .grid-table th.sticky-col { overflow: hidden; text-overflow: ellipsis; }
 .grid-table td.sticky-col { background: #fff; }
-.grid-table tr:hover td { background: #f8fafc; }
+.grid-table tr:hover td { background: #f6faf7; }
 .grid-table td.editable { padding: 0; background: #fffbeb; }
 .grid-table td.editable input, .grid-table td.editable select { width: 100%; min-width: 64px; padding: 3px 8px; background: transparent; text-align: right; font-variant-numeric: tabular-nums; outline: none; }
 .grid-table td.editable select { text-align: left; }
-.grid-table td.editable input:focus, .grid-table td.editable select:focus { background: #fff; box-shadow: inset 0 0 0 2px #6366f1; }
-.grid-table tfoot td { position: sticky; bottom: 0; background: #f1f5f9; font-weight: 600; border-top: 1px solid #cbd5e1; }
+.grid-table td.editable input:focus, .grid-table td.editable select:focus { background: #fff; box-shadow: inset 0 0 0 2px #259a5f; }
+.grid-table tfoot td { position: sticky; bottom: 0; background: #f3f6f4; font-weight: 600; border-top: 1px solid #dbe3de; }
 .grid-table .bad { color: #b91c1c; font-weight: 600; }
 .grid-table td.bad-bg { background: #fef2f2; color: #b91c1c; font-weight: 600; }
 .grid-table td.warn-bg { background: #fffbeb; color: #92400e; }
 .grid-table td.good-bg { background: #f0fdf4; color: #166534; }
-.grid-table td.out { background: #eef2ff; font-weight: 600; color: #3730a3; }
-.grid-table td.dim { color: #94a3b8; }
+.grid-table td.out { background: #eef8f2; font-weight: 600; color: #124f33; }
+.grid-table td.dim { color: #94a19a; }

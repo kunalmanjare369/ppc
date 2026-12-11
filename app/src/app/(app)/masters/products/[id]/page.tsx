@@ -14,7 +14,7 @@ export default async function ProductBom({ params }: PageProps<"/masters/product
   ]);
   return (
     <div className="max-w-5xl space-y-3">
-      <Link href="/masters/products" className="text-sm text-indigo-700">← Finished goods</Link>
+      <Link href="/masters/products" className="text-sm text-brand-700">← Finished goods</Link>
       <h1 className="h1">BOM · {product.code}</h1>
       <p className="muted">
         {product.name} · {product.customer ?? "no customer"} · line {product.lines?.name ?? "not set"}

@@ -16,16 +16,22 @@ export default async function Dashboard() {
         </div>
       </div>
     );
+  const today = new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" });
   return (
-    <div className="space-y-4">
-      <div className="flex items-baseline justify-between">
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="h1">Dashboard</h1>
-          <p className="muted">
-            Latest plan: <Link href={`/plans/${data.plan.id}`} className="text-indigo-700">{data.plan.name}</Link> · {data.plan.status}
+          <p className="text-sm text-slate-500">{today}</p>
+          <h1 className="h1 mt-0.5">Dashboard</h1>
+          <p className="muted mt-1">
+            Latest plan <Link href={`/plans/${data.plan.id}`} className="font-medium text-brand-700 hover:text-brand-900">{data.plan.name}</Link>{" "}
+            <span className="chip bg-brand-50 text-brand-700">{data.plan.status}</span>
           </p>
         </div>
-        <Link href="/daily" className="btn">Enter today&apos;s production</Link>
+        <div className="flex gap-2">
+          <Link href="/daily" className="btn">Enter production</Link>
+          <Link href="/today" className="btn-primary">Today&apos;s plan</Link>
+        </div>
       </div>
       <Overview data={data} />
     </div>

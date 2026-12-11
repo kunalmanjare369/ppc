@@ -150,7 +150,7 @@ export function TodayPlanner({ date, planId, fgs, bom, parts, lines, saved, prev
       {parts.filter((p) => p.stock <= 0).length > parts.length / 2 && (
         <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 print:hidden">
           <b>{parts.filter((p) => p.stock <= 0).length} of {parts.length}</b> child parts used today show <b>zero stock</b>, so most FGs look blocked. Update today&apos;s stock first:{" "}
-          <a className="font-medium text-indigo-700 underline" href={`/plans/${planId}/mrp`}>MRP tab → Upload stock file</a>, save, then come back here.
+          <a className="font-medium text-brand-700 underline" href={`/plans/${planId}/mrp`}>MRP tab → Upload stock file</a>, save, then come back here.
         </div>
       )}
 
@@ -184,7 +184,7 @@ export function TodayPlanner({ date, planId, fgs, bom, parts, lines, saved, prev
           </table>
         )}
         {ctb.length > 0 && (
-          <div className="space-y-1 text-sm">
+          <div className="max-h-72 space-y-1 overflow-auto text-sm print:max-h-none">
             <b>Clear to build, by line:</b>
             {ctb.map((c) => (
               <div key={c.line.id} className={c.can < c.target ? "text-red-800" : "text-emerald-700"}>
@@ -199,7 +199,7 @@ export function TodayPlanner({ date, planId, fgs, bom, parts, lines, saved, prev
         {blockers.size > 0 ? (
           <div className="rounded-md bg-red-50 p-3 text-sm text-red-800">
             <b>Parts stopping today&apos;s target:</b>
-            <ul className="mt-1 space-y-0.5">
+            <ul className="mt-1 max-h-60 space-y-0.5 overflow-auto print:max-h-none">
               {[...blockers].map(([id, b]) => {
                 const p = partBy.get(id);
                 return (
@@ -302,7 +302,7 @@ export function TodayPlanner({ date, planId, fgs, bom, parts, lines, saved, prev
               <div className="mb-2 flex items-center gap-2">
                 <b>{lineBy.get(sh.line.id)?.name}</b>
                 <span className="text-xs text-slate-500">{sh.line.men} men / shift · {fmt(sh.line.plan)} pcs</span>
-                <button className="ml-auto text-xs text-indigo-700 print:hidden" onClick={() => share(sheetText(sh))}>WhatsApp</button>
+                <button className="ml-auto text-xs text-brand-700 print:hidden" onClick={() => share(sheetText(sh))}>WhatsApp</button>
               </div>
               <table className="w-full text-sm">
                 <tbody>
@@ -372,11 +372,11 @@ export function TodayPlanner({ date, planId, fgs, bom, parts, lines, saved, prev
                           <input
                             type="number"
                             min={0}
-                            className={`input w-20 py-0.5 text-right ${f.id in qty ? "border-indigo-400 bg-indigo-50" : ""}`}
+                            className={`input w-20 py-0.5 text-right ${f.id in qty ? "border-brand-400 bg-brand-50" : ""}`}
                             value={f.plan}
                             onChange={(e) => { setQty({ ...qty, [f.id]: Math.max(0, Number(e.target.value)) }); touch(); }}
                           />
-                          {f.id in qty && <button className="ml-1 text-[11px] text-indigo-700 print:hidden" onClick={() => { const n = { ...qty }; delete n[f.id]; setQty(n); touch(); }}>auto</button>}
+                          {f.id in qty && <button className="ml-1 text-[11px] text-brand-700 print:hidden" onClick={() => { const n = { ...qty }; delete n[f.id]; setQty(n); touch(); }}>auto</button>}
                         </td>
                         <td className={`num ${f.short ? "bad" : "dim"}`}>{f.short ? fmt(f.short) : "–"}</td>
                         <td className="text-xs">{lim ? <span className="bad">{lim.code} · {lim.supplier ?? "?"}</span> : ""}</td>

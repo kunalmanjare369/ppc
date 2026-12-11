@@ -16,7 +16,7 @@ export default async function Today({ searchParams }: PageProps<"/today">) {
         <h1 className="h1">Today&apos;s plan &amp; shortage</h1>
         <p className="muted">
           {cov ? (
-            <>Daily target from plan <Link className="text-indigo-700" href={`/plans/${cov.plan.id}`}>{cov.plan.name}</Link>, checked against child-part stock (MRP tab: Store + Line) and the crew on each line.</>
+            <>Daily target from plan <Link className="text-brand-700" href={`/plans/${cov.plan.id}`}>{cov.plan.name}</Link>, checked against child-part stock (MRP tab: Store + Line) and the crew on each line.</>
           ) : (
             "No plan covers this date. Create or roll forward a plan first."
           )}

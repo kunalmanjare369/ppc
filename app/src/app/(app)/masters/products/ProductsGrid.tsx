@@ -25,7 +25,7 @@ export function ProductsGrid({ initial, lines }: { initial: R[]; lines: { id: st
           label: "BOM",
           type: "text",
           render: (r) => (
-            <Link href={`/masters/products/${r.id}`} className={r.bom ? "text-indigo-700 hover:underline" : "text-red-700 hover:underline"}>
+            <Link href={`/masters/products/${r.id}`} className={r.bom ? "text-brand-700 hover:underline" : "text-red-700 hover:underline"}>
               {r.bom ? `${r.bom} parts` : "No BOM – add"}
             </Link>
           ),

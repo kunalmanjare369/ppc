@@ -95,7 +95,7 @@ export function CapacityPlanner({ data }: { data: PlanData }) {
             {mpPending ? "Saving…" : "Save manpower"}
           </button>
         </div>
-        <div className="overflow-auto rounded-lg border border-slate-200 bg-white">
+        <div className="overflow-auto rounded-2xl border border-slate-200/70 bg-white shadow-sm">
           <table className="grid-table">
             <thead>
               <tr>

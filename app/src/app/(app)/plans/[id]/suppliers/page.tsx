@@ -11,7 +11,7 @@ export default async function Suppliers({ params }: PageProps<"/plans/[id]/suppl
   return (
     <div className="space-y-4">
       <p className="muted">Monthly schedule to release to each supplier (MRP quantities). Expand a supplier for part-wise quantities; the Excel download has one sheet with all of it.</p>
-      <div className="overflow-auto rounded-lg border border-slate-200 bg-white">
+      <div className="overflow-auto rounded-2xl border border-slate-200/70 bg-white shadow-sm">
         <table className="grid-table">
           <thead>
             <tr>

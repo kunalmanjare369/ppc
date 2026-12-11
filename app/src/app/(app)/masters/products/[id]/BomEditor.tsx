@@ -50,7 +50,7 @@ export function BomEditor({ productId, initial, parts }: { productId: string; in
         <button className="btn-primary" disabled={!dirty || pending} onClick={save}>{pending ? "Saving…" : "Save BOM"}</button>
       </div>
       {msg && <p className="text-sm text-slate-700">{msg}</p>}
-      <div className="overflow-auto rounded-lg border border-slate-200 bg-white">
+      <div className="overflow-auto rounded-2xl border border-slate-200/70 bg-white shadow-sm">
         <table className="grid-table w-full">
           <thead>
             <tr>

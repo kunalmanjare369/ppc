@@ -8,6 +8,7 @@ const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"]
 export const metadata: Metadata = {
   title: "PPC Desk",
   description: "Production planning & control: sales plan, MPS, capacity, manpower, MRP",
+  robots: { index: false, follow: false }, // internal tool: keep it out of search engines
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

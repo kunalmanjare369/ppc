@@ -123,7 +123,7 @@ export function Grid<R>({
   const stickyStyle = (c: Col<R>, i: number) => (c.sticky ? { left: left[i], position: "sticky" as const, zIndex: 2, minWidth: c.w, maxWidth: c.w } : { minWidth: c.w });
 
   return (
-    <div ref={ref} className="overflow-auto rounded-lg border border-slate-200 bg-white" style={{ maxHeight: maxH }}>
+    <div ref={ref} className="overflow-auto rounded-2xl border border-slate-200/70 bg-white shadow-sm" style={{ maxHeight: maxH }}>
       <table className="grid-table">
         <thead>
           {hasGroups && (

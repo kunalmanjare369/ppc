@@ -49,7 +49,7 @@ export default async function Daily({ searchParams }: PageProps<"/daily">) {
           <h1 className="h1">Daily production · plan vs actual</h1>
           <p className="muted">
             {covering ? (
-              <>Against plan <Link className="text-indigo-700" href={`/plans/${covering.id}`}>{covering.name}</Link> · {wd} working days · {daysWorked} days reported so far</>
+              <>Against plan <Link className="text-brand-700" href={`/plans/${covering.id}`}>{covering.name}</Link> · {wd} working days · {daysWorked} days reported so far</>
             ) : (
               "No plan covers this month: actuals are recorded, but there is no target to compare against."
             )}
@@ -67,7 +67,7 @@ export default async function Daily({ searchParams }: PageProps<"/daily">) {
         <h2 className="font-semibold">
           Month to date ({date.slice(0, 7)}): {fmt(totAct)} of {fmt(totPlan)} pcs · {pct(totPlan ? totAct / totPlan : null)} of monthly plan
         </h2>
-        <div className="overflow-auto rounded-lg border border-slate-200 bg-white" style={{ maxHeight: "60vh" }}>
+        <div className="overflow-auto rounded-2xl border border-slate-200/70 bg-white shadow-sm" style={{ maxHeight: "60vh" }}>
           <table className="grid-table w-full">
             <thead>
               <tr>
