@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { saveRows } from "@/app/actions";
 import { readScreenshot } from "../requirements/actions";
-import { saveEbom } from "./actions";
+import { saveEbom, linkByCode } from "./actions";
 import { parseEbom, bomLines, fgStage, type Ebom } from "@/lib/ebom";
 import { latestDemand, locationName, partKey } from "@/lib/demand";
 import { ymOf, ymLabel } from "@/lib/mail-schedule";
@@ -38,7 +38,8 @@ export function RndView({ data, fgs, partCodes, hasAi }: { data: DemandData; fgs
   const linksOf = (id: string) => data.links.filter((l) => l.product_id === id);
   const byCust = (a: string, b: string) => (custName.get(a) ?? "~").localeCompare(custName.get(b) ?? "~");
   const allWaiting = data.links.filter((l) => l.rnd_sent_on && !l.product_id);
-  const allDone = fgs.filter((f) => f.ebom_ref);
+  // from an EBOM, or a part no. R&D mailed for a part we sent them
+  const allDone = fgs.filter((f) => f.ebom_ref || data.links.some((l) => l.product_id === f.id && l.rnd_sent_on));
   const doneCust = (f: Fg) => linksOf(f.id)[0]?.customer_id ?? data.customers.find((c) => norm(c.name) === norm(f.customer ?? ""))?.id ?? "";
   // customer-wise: grouped by customer, oldest sent first inside each
   const waiting = allWaiting.filter((l) => !cf || l.customer_id === cf).sort((a, b) => byCust(a.customer_id, b.customer_id) || a.rnd_sent_on!.localeCompare(b.rnd_sent_on!));
@@ -76,10 +77,10 @@ export function RndView({ data, fgs, partCodes, hasAi }: { data: DemandData; fgs
       setMsg(r.ok ? `${list.length} part${list.length > 1 ? "s" : ""} sent to R&D (list copied for your mail).` : "Error: " + r.error);
       if (r.ok) router.refresh();
     });
-  const linkTo = (n: (typeof allNew)[number], product_id: string) =>
+  const linkTo = (customer_id: string, customer_part_no: string, description: string, code: string) =>
     start(async () => {
-      const r = await saveRows("customer_parts", [{ customer_id: n.customer_id, customer_part_no: n.part, description: n.desc, product_id }]);
-      setMsg(r.ok ? `Linked ${n.part} = ${fgById.get(product_id)?.code}.` : "Error: " + r.error);
+      const r = await linkByCode({ customer_id, customer_part_no, description, code });
+      setMsg(r.ok ? `${r.created ? "Added and linked" : "Linked"}: ${customer_part_no} = ${r.code}. Upload its EBOM to add the BOM.` : "Error: " + r.error);
       if (r.ok) router.refresh();
     });
 
@@ -262,6 +263,9 @@ export function RndView({ data, fgs, partCodes, hasAi }: { data: DemandData; fgs
                         <input className="input min-w-0 flex-1 py-1.5 text-xs sm:w-56" placeholder="R&D reply (optional)" value={notes[k] ?? ""} onChange={(x) => setNotes({ ...notes, [k]: x.target.value })} onKeyDown={(x) => x.key === "Enter" && followUp([f], `Followed up ${l.customer_part_no}.`)} />
                         <button className="btn shrink-0 border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-50" disabled={pending} onClick={() => followUp([f], `Followed up ${l.customer_part_no}.`)}>Followed up ✓</button>
                       </div>
+                      <div className="w-full sm:w-auto">
+                        <LinkPicker products={data.products} disabled={pending} onLink={(code) => linkTo(l.customer_id, l.customer_part_no, l.description ?? "", code)} />
+                      </div>
                     </div>
                   );
                 })}
@@ -326,7 +330,7 @@ export function RndView({ data, fgs, partCodes, hasAi }: { data: DemandData; fgs
                       <button className="btn border-sky-300 text-sky-800" disabled={pending} onClick={() => sendRnd([n])}>Send to R&amp;D</button>
                       <div>
                         <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-slate-400">Already exists? Link to our part</div>
-                        <LinkPicker products={data.products} onPick={(id) => linkTo(n, id)} />
+                        <LinkPicker products={data.products} disabled={pending} onLink={(code) => linkTo(n.customer_id, n.part, n.desc, code)} />
                       </div>
                     </div>
                   </div>
@@ -436,10 +440,14 @@ export function RndView({ data, fgs, partCodes, hasAi }: { data: DemandData; fgs
               {(i === 0 || waiting[i - 1].customer_id !== l.customer_id) && <div className="bg-slate-50 px-5 py-1.5 text-xs font-semibold uppercase tracking-wide text-slate-600">{custName.get(l.customer_id)} · {waiting.filter((x) => x.customer_id === l.customer_id).length}</div>}
               <div className="flex flex-wrap items-center gap-3 px-5 py-3 text-sm">
                 <span className="rounded-lg bg-sky-50 px-2 py-1 font-mono text-xs font-semibold text-sky-800 ring-1 ring-sky-200">{l.customer_part_no}</span>
-                <div className="min-w-0 flex-1">
+                <div className="min-w-60 flex-1">
                   <div className="font-medium text-slate-900">{l.description || "—"}</div>
                   <div className="text-xs text-slate-500">{custName.get(l.customer_id)} · sent {l.rnd_sent_on} · {days(l.rnd_sent_on!)} days waiting · followed up {l.rnd_followups ?? 0}×{l.rnd_followup_on ? `, last ${l.rnd_followup_on}` : ""}</div>
                   {l.rnd_note && <div className="text-xs italic text-slate-600">R&amp;D said: “{l.rnd_note}”</div>}
+                </div>
+                <div className="w-full sm:w-auto">
+                  <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-slate-400">R&amp;D mailed the part no.? Add it</div>
+                  <LinkPicker products={data.products} disabled={pending} onLink={(code) => linkTo(l.customer_id, l.customer_part_no, l.description ?? "", code)} />
                 </div>
                 {followOf.get(l.customer_id + "|" + l.customer_part_no)?.level === "done" ? <span className="chip bg-emerald-50 text-emerald-700">Followed up today</span> : <span className="chip bg-amber-50 text-amber-800">Follow-up due</span>}
                 <button className="text-xs text-slate-400 hover:text-rose-600 hover:underline" onClick={() => unsend(l.customer_id, l.customer_part_no)}>Remove from R&amp;D list</button>
@@ -455,7 +463,7 @@ export function RndView({ data, fgs, partCodes, hasAi }: { data: DemandData; fgs
       {/* done */}
       <div className="card overflow-hidden">
         <div className="border-b border-slate-100 px-5 py-4">
-          <h2 className="font-semibold text-slate-900">Created from EBOM ({done.length})</h2>
+          <h2 className="font-semibold text-slate-900">Part no. received from R&amp;D ({done.length})</h2>
           <p className="text-xs text-slate-500">Customer part no. = our FG, with its BOM. Upload a newer EBOM (new revision, or FG code for mass production) to update it.</p>
         </div>
         {done.length ? (
@@ -478,8 +486,8 @@ export function RndView({ data, fgs, partCodes, hasAi }: { data: DemandData; fgs
                     </td>
                     <td className="px-3 py-2"><div className="font-mono text-xs font-semibold">{f.code}</div><div className="text-xs text-slate-600">{f.name}</div><Stage code={f.code} /></td>
                     <td className="px-3 py-2 font-mono text-xs text-slate-600">{f.dev_no}<div>{f.prod_no}</div></td>
-                    <td className="px-3 py-2 text-right tabular-nums">{f.bom} parts</td>
-                    <td className="px-3 py-2 text-xs text-slate-500">{f.ebom_ref}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{f.bom ? `${f.bom} parts` : <span className="chip bg-amber-50 text-amber-800">No BOM yet</span>}</td>
+                    <td className="px-3 py-2 text-xs text-slate-500">{f.ebom_ref ?? "Part no. from R&D mail: upload the EBOM for the BOM"}</td>
                   </tr>
                   </Fragment>
                 ))}

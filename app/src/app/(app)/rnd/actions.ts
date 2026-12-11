@@ -49,3 +49,22 @@ export async function saveEbom(x: EbomSave) {
   revalidatePath("/", "layout");
   return { ok: true as const, id, newParts: add.length, bomLines: qty.size };
 }
+
+/** Customer part no. = our part no. typed by hand (e.g. the number R&D mailed): link it, creating the FG if it is new. */
+export async function linkByCode(x: { customer_id: string; customer_part_no: string; description: string; code: string }) {
+  const sb = await createClient();
+  const code = x.code.trim().toUpperCase();
+  if (!code) return { ok: false as const, error: "Type our part no." };
+  const { data: hit } = await sb.from("products").select("id, code").ilike("code", code.replace(/[%_\\]/g, "\\$&")).maybeSingle();
+  let id = hit?.id as string | undefined;
+  if (!id) {
+    const { data: cust } = await sb.from("customers").select("name").eq("id", x.customer_id).maybeSingle();
+    id = crypto.randomUUID();
+    const { error } = await sb.from("products").insert({ id, code, name: x.description.trim() || code, customer: cust?.name ?? null, customer_part_no: x.customer_part_no, active: true });
+    if (error) return { ok: false as const, error: error.message };
+  }
+  const { error } = await sb.from("customer_parts").upsert({ customer_id: x.customer_id, customer_part_no: x.customer_part_no, description: x.description || null, product_id: id });
+  if (error) return { ok: false as const, error: error.message };
+  revalidatePath("/", "layout");
+  return { ok: true as const, code: (hit?.code as string) ?? code, created: !hit };
+}

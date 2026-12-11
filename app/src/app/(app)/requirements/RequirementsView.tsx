@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { deleteRows, saveRows } from "@/app/actions";
 import { applyToPlan } from "./actions";
+import { linkByCode } from "../rnd/actions";
 import { latestDemand, locationName, partKey } from "@/lib/demand";
 import { ymOf, ymIso, ymLabel } from "@/lib/mail-schedule";
 import type { DemandData } from "@/lib/data";
@@ -22,14 +23,20 @@ function Kpi({ label, value, tone, sub }: { label: string; value: string | numbe
 }
 
 /** Type part of our code or name, pick from the list, press Link. */
-export function LinkPicker({ products, onPick }: { products: DemandData["products"]; onPick: (id: string) => void }) {
+/** Pick our part from the list, or type its code. A code not in the system (e.g. R&D just mailed it) is added and linked. */
+export function LinkPicker({ products, onLink, disabled }: { products: DemandData["products"]; onLink: (code: string) => void; disabled?: boolean }) {
   const [v, setV] = useState("");
-  const label = (p: DemandData["products"][number]) => `${p.code} · ${p.name}`;
-  const hit = products.find((p) => label(p) === v);
+  const t = v.trim();
+  const hit = products.find((p) => `${p.code} · ${p.name}` === v || p.code.toUpperCase() === t.toUpperCase());
+  const code = hit ? hit.code : t.split(" · ")[0].trim();
+  const go = () => code && (onLink(code), setV(""));
   return (
-    <div className="flex min-w-72 gap-1.5">
-      <input className="input min-w-0 flex-1 py-1.5 text-xs" list="fg-list" placeholder="Search our part no. / name…" value={v} onChange={(e) => setV(e.target.value)} />
-      <button className="btn-primary px-3 py-1.5 text-xs" disabled={!hit} onClick={() => hit && onPick(hit.id)}>Link</button>
+    <div className="space-y-1">
+      <div className="flex min-w-72 gap-1.5">
+        <input className="input min-w-0 flex-1 py-1.5 text-xs" list="fg-list" placeholder="Our part no. (pick, or type R&D's number)" value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === "Enter" && go()} />
+        <button className={`${hit ? "btn-primary" : "btn border-violet-300 text-violet-800"} shrink-0 px-3 py-1.5 text-xs`} disabled={!code || disabled} onClick={go}>{hit || !t ? "Link" : "Add & link"}</button>
+      </div>
+      {t && <div className={`text-[11px] ${hit ? "text-brand-700" : "text-violet-700"}`}>{hit ? `✓ ${hit.code} · ${hit.name}` : `New: ${code.toUpperCase()} will be added as our FG and linked`}</div>}
     </div>
   );
 }
@@ -119,10 +126,10 @@ export function RequirementsView({ data, plans }: { data: DemandData; plans: Pla
     .filter((m) => (!cust || m.customer_id === cust) && (!ql || [m.customer_part_no, m.description, fg.get(m.product_id ?? "")?.code, fg.get(m.product_id ?? "")?.name].some((x) => x?.toLowerCase().includes(ql))))
     .sort((a, b) => Number(!!a.product_id) - Number(!!b.product_id) || (custName.get(a.customer_id) ?? "").localeCompare(custName.get(b.customer_id) ?? "") || a.customer_part_no.localeCompare(b.customer_part_no));
 
-  const linkTo = (customer_id: string, customer_part_no: string, description: string, product_id: string) =>
+  const linkTo = (customer_id: string, customer_part_no: string, description: string, code: string) =>
     start(async () => {
-      const r = await saveRows("customer_parts", [{ customer_id, customer_part_no, description, product_id }]);
-      setMsg(r.ok ? `Linked ${customer_part_no} = ${fg.get(product_id)?.code}.` : "Error: " + r.error);
+      const r = await linkByCode({ customer_id, customer_part_no, description, code });
+      setMsg(r.ok ? `${r.created ? "Added and linked" : "Linked"}: ${customer_part_no} = ${r.code}.` : "Error: " + r.error);
       if (r.ok) router.refresh();
     });
   const send = () =>
@@ -313,7 +320,7 @@ export function RequirementsView({ data, plans }: { data: DemandData; plans: Pla
                     ) : (
                       <span className="chip bg-amber-100 text-amber-800">Waiting: send to R&amp;D</span>
                     )}
-                    {!p && <LinkPicker products={data.products} onPick={(id) => linkTo(l.sched.customer_id, l.customer_part_no, l.description ?? "", id)} />}
+                    {!p && <LinkPicker products={data.products} disabled={pending} onLink={(code) => linkTo(l.sched.customer_id, l.customer_part_no, l.description ?? "", code)} />}
                   </div>
                 </div>
               );
