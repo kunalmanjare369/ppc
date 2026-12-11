@@ -1,16 +1,22 @@
 import { createClient } from "@/lib/supabase/server";
 import { PartsByCompany, type Part, type Link } from "./PartsByCompany";
+import type { ChildRow, PartLite } from "@/components/ChildPartsEditor";
 
 export default async function Companies() {
   const sb = await createClient();
-  const [cust, links, prods, bom] = await Promise.all([
+  const [cust, links, prods, bom, parts] = await Promise.all([
     sb.from("customers").select("id, name").order("name"),
     sb.from("customer_parts").select("customer_id, customer_part_no, product_id, description").not("product_id", "is", null),
     sb.from("products").select("id, code, name, customer, active, description, mfr_part_no, supplier, dev_no, prod_no, added_on").order("code"),
-    sb.from("bom").select("product_id").limit(100000),
+    sb.from("bom").select("product_id, qty, parts(code, name, supplier, uom)").limit(100000),
+    sb.from("parts").select("code, name, supplier, uom").order("code").limit(100000),
   ]);
   const n = new Map<string, number>();
-  (bom.data ?? []).forEach((b) => n.set(b.product_id, (n.get(b.product_id) ?? 0) + 1));
+  const bomOf: Record<string, ChildRow[]> = {};
+  for (const b of (bom.data ?? []) as unknown as { product_id: string; qty: number; parts: PartLite | null }[]) {
+    n.set(b.product_id, (n.get(b.product_id) ?? 0) + 1);
+    if (b.parts) (bomOf[b.product_id] ??= []).push({ code: b.parts.code, name: b.parts.name, qty: String(b.qty), unit: b.parts.uom, make: b.parts.supplier ?? "" });
+  }
   return (
     <div className="space-y-4">
       <div>
@@ -20,6 +26,8 @@ export default async function Companies() {
       <PartsByCompany
         customers={cust.data ?? []}
         links={(links.data ?? []) as Link[]}
+        bomOf={bomOf}
+        childParts={(parts.data ?? []) as PartLite[]}
         parts={((prods.data ?? []) as Omit<Part, "bom">[]).map((p) => ({ ...p, bom: n.get(p.id) ?? 0 }))}
       />
     </div>

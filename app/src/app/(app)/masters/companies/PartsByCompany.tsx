@@ -2,6 +2,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { editPart, deletePart, type PartEdit } from "./actions";
+import { ChildPartsEditor, blankChild, childLines, type ChildRow, type PartLite } from "@/components/ChildPartsEditor";
 import { fgStage } from "@/lib/ebom";
 
 export type Part = {
@@ -13,19 +14,22 @@ type Row = { key: string; company: string; custNo: string | null; custDesc: stri
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
-export function PartsByCompany({ customers, links, parts }: { customers: { id: string; name: string }[]; links: Link[]; parts: Part[] }) {
+export function PartsByCompany({ customers, links, parts, bomOf, childParts }: { customers: { id: string; name: string }[]; links: Link[]; parts: Part[]; bomOf: Record<string, ChildRow[]>; childParts: PartLite[] }) {
   const [co, setCo] = useState("");
   const [q, setQ] = useState("");
-  const [ed, setEd] = useState<(PartEdit & { rowKey: string }) | null>(null);
+  const [ed, setEd] = useState<(Omit<PartEdit, "children"> & { rowKey: string }) | null>(null);
+  const [kids, setKids] = useState<ChildRow[]>([]);
   const [msg, setMsg] = useState("");
   const [pending, start] = useTransition();
   const router = useRouter();
-  const open = (r: Row) =>
+  const open = (r: Row) => {
+    setKids(bomOf[r.p.id]?.length ? bomOf[r.p.id].map((k) => ({ ...k })) : [blankChild()]);
     setEd({
       rowKey: r.p.id + (r.custNo ?? ""), id: r.p.id, code: r.p.code, name: r.p.name, description: r.p.description ?? "", mfr_part_no: r.p.mfr_part_no ?? "",
       supplier: r.p.supplier ?? "", dev_no: r.p.dev_no ?? "", prod_no: r.p.prod_no ?? "", added_on: r.p.added_on ?? "",
       link: r.key.startsWith("t:") ? null : { customer_id: r.key, old: r.custNo, part_no: r.custNo ?? "", description: r.custDesc ?? "" },
     });
+  };
   const remove = (r: Row) => {
     const others = rows.filter((x) => x.p.id === r.p.id && x.custNo).map((x) => `${x.company} ${x.custNo}`);
     if (!confirm(`Delete ${r.p.code} (${r.p.name})?\n\nIts BOM (${r.p.bom} parts) and its rows in plans are deleted too.${others.length ? `\nLinks to ${others.join(", ")} are removed (they will show as new parts if still ordered).` : ""}\nIf it has daily production, it is only made inactive.\n\nThis cannot be undone.`)) return;
@@ -40,7 +44,7 @@ export function PartsByCompany({ customers, links, parts }: { customers: { id: s
   const save = () =>
     ed &&
     start(async () => {
-      const r = await editPart(ed);
+      const r = await editPart({ ...ed, children: childLines(kids) });
       if (!r.ok) return setMsg("Error: " + r.error);
       setMsg(`Saved ${ed.code.trim().toUpperCase()}.`);
       setEd(null);
@@ -109,6 +113,7 @@ export function PartsByCompany({ customers, links, parts }: { customers: { id: s
                             {F({ k: "prod_no", label: "Production no.", mono: true })}
                             {F({ k: "added_on", label: "Date", type: "date" })}
                           </div>
+                          <div className="mt-3"><ChildPartsEditor kids={kids} setKids={setKids} parts={childParts} /></div>
                           {ed.link?.old && !ed.link.part_no.trim() && <p className="mt-2 text-xs text-amber-700">Their part no. is empty: the link to {ed.link.old} will be removed.</p>}
                           <div className="mt-3 flex gap-2">
                             <button className="btn-primary" disabled={pending || !ed.code.trim() || !ed.name.trim()} onClick={save}>{pending ? "Saving…" : "Save"}</button>
@@ -119,6 +124,9 @@ export function PartsByCompany({ customers, links, parts }: { customers: { id: s
 
   return (
     <div className="space-y-4">
+      <datalist id="part-list">
+        {childParts.map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}
+      </datalist>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {[
           ["Companies", companies.length, "text-slate-900"],

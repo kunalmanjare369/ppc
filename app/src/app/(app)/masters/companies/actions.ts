@@ -1,12 +1,15 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { writeBom, type BomIn } from "@/lib/bom-write";
 
 export type PartEdit = {
   id: string; code: string; name: string; description: string; mfr_part_no: string; supplier: string;
   dev_no: string; prod_no: string; added_on: string;
   /** their part no.: customer_id is set when the row belongs to a customer; old = the part no. before editing */
   link: { customer_id: string; old: string | null; part_no: string; description: string } | null;
+  /** the whole BOM as edited (rows with qty 0 are dropped); missing child parts are added */
+  children: BomIn[];
 };
 
 // Excel copies text cells with a leading ' (e.g. 'RFG…): drop it
@@ -23,6 +26,10 @@ export async function editPart(x: PartEdit) {
     dev_no: t(x.dev_no), prod_no: t(x.prod_no), added_on: x.added_on || null,
   }).eq("id", x.id);
   if (error) return { ok: false as const, error: error.message.includes("duplicate") ? `Part no. ${code} is already used by another part.` : error.message };
+
+  const kids = x.children.map((k) => ({ ...k, code: clean(k.code).toUpperCase(), name: clean(k.name), make: clean(k.make) })).filter((k) => k.code && k.qty > 0);
+  const w = await writeBom(sb, x.id, kids);
+  if (!w.ok) return { ok: false as const, error: w.error };
 
   const l = x.link;
   if (l) {
