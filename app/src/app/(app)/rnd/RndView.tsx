@@ -367,6 +367,12 @@ export function RndView({ data, fgs, parts, hasAi, pos }: { data: DemandData; fg
               <span className="chip bg-slate-100 text-slate-700">{e.file}</span>
               {[e.doc, e.rev && "Rev " + e.rev, e.date, e.model && "Model " + e.model].filter(Boolean).join(" · ")}
             </div>
+            {form.customer_id && form.customerPartNo.trim() && (
+              <div className="rounded-xl border border-slate-200 p-3">
+                <div className="mb-2 text-xs font-semibold text-slate-800">Customer PO (PDF) <span className="font-normal text-slate-500">· PO no., part no. and basic price are read from page 1</span></div>
+                <PoBox customerId={form.customer_id} custPartNo={form.customerPartNo.trim()} pos={posOf(form.customer_id, form.customerPartNo)} hasAi={hasAi} stage={poStage(form.code)} />
+              </div>
+            )}
             <div className="grid gap-3 md:grid-cols-2">
               <label className="space-y-1 text-xs font-medium text-slate-600">
                 Customer {e.customer && <span className="text-slate-400">(EBOM says {e.customer})</span>}
@@ -389,12 +395,6 @@ export function RndView({ data, fgs, parts, hasAi, pos }: { data: DemandData; fg
                 <input className="input w-full" value={form.name} onChange={(x) => setForm({ ...form, name: x.target.value })} />
               </label>
             </div>
-            {form.customer_id && form.customerPartNo.trim() && (
-              <div className="rounded-xl border border-slate-200 p-3">
-                <div className="mb-2 text-xs font-semibold text-slate-800">Customer PO (PDF) <span className="font-normal text-slate-500">· PO no., part no. and basic price are read from page 1</span></div>
-                <PoBox customerId={form.customer_id} custPartNo={form.customerPartNo.trim()} pos={posOf(form.customer_id, form.customerPartNo)} hasAi={hasAi} stage={poStage(form.code)} />
-              </div>
-            )}
             <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-slate-600">
               {e.devNo && <span>Development no. <b className="font-mono">{e.devNo}</b></span>}
               {e.prodNo && <span>Production no. <b className="font-mono">{e.prodNo}</b></span>}
