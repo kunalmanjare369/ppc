@@ -23,7 +23,7 @@ function Kpi({ label, value, tone, sub }: { label: string; value: string | numbe
 }
 
 /** Type part of our code or name, pick from the list, press Link. */
-export type NewPart = { name: string; description: string; mfr_part_no: string; added_on: string };
+export type NewPart = { name: string; description: string; mfr_part_no: string; supplier: string; added_on: string };
 
 /**
  * Pick our part from the list, or type its code. A code not in the system (e.g. R&D just mailed it)
@@ -36,7 +36,7 @@ export function LinkPicker({ products, onLink, disabled, desc = "" }: { products
   const hit = products.find((p) => `${p.code} · ${p.name}` === v || p.code.toUpperCase() === t.toUpperCase());
   const code = hit ? hit.code : t.split(" · ")[0].trim();
   const isNew = !!t && !hit;
-  const form = d ?? { name: desc, description: desc, mfr_part_no: "", added_on: new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) };
+  const form = d ?? { name: desc, description: desc, mfr_part_no: "", supplier: "", added_on: new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) };
   const go = () => {
     if (!code || (isNew && !form.name.trim())) return;
     onLink(code, isNew ? form : undefined);
@@ -65,6 +65,10 @@ export function LinkPicker({ products, onLink, disabled, desc = "" }: { products
             <label className="space-y-0.5 text-[11px] font-medium text-slate-600">
               Manufacturer part no.
               <input className="input w-full py-1.5 font-mono text-xs" placeholder="e.g. 190750112100986" value={form.mfr_part_no} onChange={(e) => setD({ ...form, mfr_part_no: e.target.value })} />
+            </label>
+            <label className="space-y-0.5 text-[11px] font-medium text-slate-600">
+              Supplier name
+              <input className="input w-full py-1.5 text-xs" value={form.supplier} onChange={(e) => setD({ ...form, supplier: e.target.value })} />
             </label>
             <label className="space-y-0.5 text-[11px] font-medium text-slate-600">
               Date

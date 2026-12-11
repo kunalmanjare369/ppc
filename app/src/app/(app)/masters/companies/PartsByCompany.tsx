@@ -4,7 +4,7 @@ import { fgStage } from "@/lib/ebom";
 
 export type Part = {
   id: string; code: string; name: string; customer: string | null; active: boolean; description: string | null;
-  mfr_part_no: string | null; dev_no: string | null; prod_no: string | null; added_on: string | null; bom: number;
+  mfr_part_no: string | null; supplier: string | null; dev_no: string | null; prod_no: string | null; added_on: string | null; bom: number;
 };
 export type Link = { customer_id: string; customer_part_no: string; product_id: string; description: string | null };
 type Row = { key: string; company: string; custNo: string | null; custDesc: string | null; p: Part };
@@ -42,7 +42,7 @@ export function PartsByCompany({ customers, links, parts }: { customers: { id: s
   }, [rows]);
 
   const ql = q.trim().toLowerCase();
-  const shown = rows.filter((r) => (!co || r.key === co) && (!ql || [r.custNo, r.custDesc, r.p.code, r.p.name, r.p.description, r.p.mfr_part_no, r.p.dev_no, r.p.prod_no].some((x) => x?.toLowerCase().includes(ql))));
+  const shown = rows.filter((r) => (!co || r.key === co) && (!ql || [r.custNo, r.custDesc, r.p.code, r.p.name, r.p.description, r.p.mfr_part_no, r.p.supplier, r.p.dev_no, r.p.prod_no].some((x) => x?.toLowerCase().includes(ql))));
   const groups = new Map<string, Row[]>();
   shown.forEach((r) => groups.set(r.key, [...(groups.get(r.key) ?? []), r]));
 
@@ -63,7 +63,7 @@ export function PartsByCompany({ customers, links, parts }: { customers: { id: s
       </div>
 
       <div className="card space-y-3 p-4">
-        <input className="input w-full" placeholder="Search customer part no., our part no., name, description, manufacturer part no.…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="input w-full" placeholder="Search customer part no., our part no., name, description, manufacturer part no., supplier…" value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="flex flex-wrap gap-1.5">
           <button className={`rounded-full px-3 py-1 text-xs font-medium ring-1 ${!co ? "bg-brand-700 text-white ring-brand-700" : "bg-white text-slate-700 ring-slate-200 hover:bg-slate-50"}`} onClick={() => setCo("")}>
             All companies · {rows.length}
@@ -93,6 +93,7 @@ export function PartsByCompany({ customers, links, parts }: { customers: { id: s
                   <th className="px-3 py-2 font-medium">Our part no. · name</th>
                   <th className="px-3 py-2 font-medium">Description</th>
                   <th className="px-3 py-2 font-medium">Manufacturer part no.</th>
+                  <th className="px-3 py-2 font-medium">Supplier</th>
                   <th className="px-3 py-2 text-right font-medium">BOM</th>
                   <th className="px-3 py-2 font-medium">Added</th>
                 </tr>
@@ -118,6 +119,7 @@ export function PartsByCompany({ customers, links, parts }: { customers: { id: s
                         {r.p.mfr_part_no || r.p.prod_no || <span className="text-slate-300">—</span>}
                         {r.p.dev_no && <div className="text-[11px] text-slate-400">dev {r.p.dev_no}</div>}
                       </td>
+                      <td className="px-3 py-2.5 align-top text-xs text-slate-600">{r.p.supplier || <span className="text-slate-300">—</span>}</td>
                       <td className="px-3 py-2.5 text-right align-top text-xs tabular-nums">{r.p.bom ? `${r.p.bom} parts` : <span className="chip bg-amber-50 text-amber-800">No BOM</span>}</td>
                       <td className="whitespace-nowrap px-3 py-2.5 align-top text-xs text-slate-500">{r.p.added_on ?? "—"}</td>
                     </tr>

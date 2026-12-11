@@ -6,7 +6,7 @@ export default async function Companies() {
   const [cust, links, prods, bom] = await Promise.all([
     sb.from("customers").select("id, name").order("name"),
     sb.from("customer_parts").select("customer_id, customer_part_no, product_id, description").not("product_id", "is", null),
-    sb.from("products").select("id, code, name, customer, active, description, mfr_part_no, dev_no, prod_no, added_on").order("code"),
+    sb.from("products").select("id, code, name, customer, active, description, mfr_part_no, supplier, dev_no, prod_no, added_on").order("code"),
     sb.from("bom").select("product_id").limit(100000),
   ]);
   const n = new Map<string, number>();
