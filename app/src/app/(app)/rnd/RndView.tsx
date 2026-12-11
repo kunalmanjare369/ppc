@@ -1,5 +1,5 @@
 "use client";
-import { Fragment, useMemo, useState, useTransition } from "react";
+import { Fragment, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { saveRows } from "@/app/actions";
@@ -43,6 +43,18 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
   // child parts added by hand to the uploaded EBOM (missing or wrong in R&D's file)
   const [extra, setExtra] = useState<ChildRow[]>([]);
   const [form, setForm] = useState({ code: "", name: "", customer_id: "", customerPartNo: "" });
+  // which customer part the EBOM is being uploaded for (its row shows the preview); "any" = the fallback upload
+  const [tgt, setTgt] = useState<{ key: string; customer_id: string; no: string } | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const pick = (l: { customer_id: string; customer_part_no: string } | null) => {
+    setTgt(l ? { key: l.customer_id + "|" + l.customer_part_no, customer_id: l.customer_id, no: l.customer_part_no } : { key: "any", customer_id: "", no: "" });
+    fileRef.current?.click();
+  };
+  const ebomBtn = (l: { customer_id: string; customer_part_no: string }, label: string) => (
+    <button type="button" className="btn-primary whitespace-nowrap px-3 py-1.5 text-xs" disabled={!!busy} onClick={() => pick(l)}>
+      {busy && tgt?.key === l.customer_id + "|" + l.customer_part_no ? busy : label}
+    </button>
+  );
   const [cf, setCf] = useState(""); // customer filter
 
   const custName = new Map(data.customers.map((c) => [c.id, c.name]));
@@ -118,7 +130,8 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
     setE({ ...x, file });
     setGone({});
     setExtra([]);
-    setForm({ code: x.fgCode, name: x.product, customer_id: byPart?.customer_id ?? byName?.id ?? "", customerPartNo: x.customerPartNo });
+    const row = tgt && tgt.key !== "any" ? tgt : null;
+    setForm({ code: x.fgCode, name: x.product, customer_id: row?.customer_id ?? byPart?.customer_id ?? byName?.id ?? "", customerPartNo: row?.no ?? x.customerPartNo });
     setMsg("");
   };
 
@@ -169,6 +182,7 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
       if (!r.ok) return setMsg("Error: " + r.error);
       setMsg(`Saved ${form.code}: ${r.bomLines} child parts in the BOM${Object.keys(gone).length ? `, ${Object.keys(gone).length} deleted with reason` : ""}${r.newParts ? `, ${r.newParts} new in Child parts` : ""}${form.customer_id ? `, linked to ${form.customerPartNo}` : ""}.`);
       setE(null);
+      setTgt(null);
       router.refresh();
     });
 
@@ -226,8 +240,140 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
       else setMsg("Error: " + r.error);
     });
 
+  const preview = e && bom ? (
+          <div className="space-y-4 rounded-2xl border border-slate-200 p-4">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+              <span className="chip bg-slate-100 text-slate-700">{e.file}</span>
+              {[e.doc, e.rev && "Rev " + e.rev, e.date, e.model && "Model " + e.model].filter(Boolean).join(" · ")}
+            </div>
+            {form.customer_id && form.customerPartNo.trim() && (
+              <div className="rounded-xl border border-slate-200 p-3">
+                <div className="mb-2 text-xs font-semibold text-slate-800">Customer PO (PDF) <span className="font-normal text-slate-500">· PO no., part no. and basic price are read from page 1</span></div>
+                <PoBox customerId={form.customer_id} custPartNo={form.customerPartNo.trim()} pos={posOf(form.customer_id, form.customerPartNo)} hasAi={hasAi} stage={poStage(form.code)} />
+              </div>
+            )}
+            {tgt && tgt.key !== "any" && e.customerPartNo && partKey(e.customerPartNo) !== partKey(tgt.no) && (
+              <div className="rounded-xl border-2 border-rose-500 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-800">✕ This EBOM says customer part no. <span className="font-mono">{e.customerPartNo}</span>, but you uploaded it for <span className="font-mono">{tgt.no}</span>. Check it is the right file.</div>
+            )}
+            <div className="grid gap-3 md:grid-cols-2">
+              <label className="space-y-1 text-xs font-medium text-slate-600">
+                Customer {e.customer && <span className="text-slate-400">(EBOM says {e.customer})</span>}
+                <select className="input w-full" value={form.customer_id} onChange={(x) => setForm({ ...form, customer_id: x.target.value })}>
+                  <option value="">— not linked to a customer —</option>
+                  {data.customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </label>
+              <label className="space-y-1 text-xs font-medium text-slate-600">
+                Customer part no.
+                <input className="input w-full font-mono" value={form.customerPartNo} onChange={(x) => setForm({ ...form, customerPartNo: x.target.value })} />
+              </label>
+              <label className="space-y-1 text-xs font-medium text-slate-600">
+                Our FG code (SAP code)
+                <input className="input w-full font-mono" value={form.code} onChange={(x) => setForm({ ...form, code: x.target.value })} />
+                <div><Stage code={form.code} /></div>
+              </label>
+              <label className="space-y-1 text-xs font-medium text-slate-600">
+                FG name
+                <input className="input w-full" value={form.name} onChange={(x) => setForm({ ...form, name: x.target.value })} />
+              </label>
+            </div>
+            <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-slate-600">
+              {e.devNo && <span>Development no. <b className="font-mono">{e.devNo}</b></span>}
+              {e.prodNo && <span>Production no. <b className="font-mono">{e.prodNo}</b></span>}
+            </div>
+
+            <div className="space-y-1 text-sm">
+              {link?.rnd_sent_on && !link.product_id && <p className="rounded-xl bg-sky-50 px-3 py-2 text-sky-800">✓ This is the part you sent to R&amp;D on {link.rnd_sent_on} ({custName.get(link.customer_id)} {link.customer_part_no}). It will be linked and leave the waiting list.</p>}
+              {linkedFg && linkedFg.code.toUpperCase() !== form.code.trim().toUpperCase() && !sameCode && (
+                <p className="rounded-xl bg-amber-50 px-3 py-2 text-amber-900">Our part <b className="font-mono">{linkedFg.code}</b> gets its new code <b className="font-mono">{form.code}</b>{fgStage(linkedFg.code) === "Development" && fgStage(form.code) === "Mass production" ? " (development → mass production)" : ""}. Its plans and history stay with it.</p>
+              )}
+              {sameCode && <p className="rounded-xl bg-slate-50 px-3 py-2 text-slate-700">FG <b className="font-mono">{sameCode.code}</b> already exists: its BOM ({sameCode.bom} parts) will be replaced by this EBOM.</p>}
+              {!form.customer_id && <p className="rounded-xl bg-rose-50 px-3 py-2 text-rose-800">Choose the customer so their part no. {form.customerPartNo} is linked to this FG.</p>}
+            </div>
+
+            <div className="overflow-x-auto rounded-xl border border-slate-200">
+              <table className="w-full text-sm">
+                <thead className="bg-slate-50 text-left text-xs text-slate-500">
+                  <tr><th className="px-3 py-2">S. No.</th><th className="px-3 py-2">SAP code</th><th className="px-3 py-2">Child part</th><th className="px-3 py-2">Make</th><th className="px-3 py-2 text-right">Qty / FG</th><th className="px-3 py-2"></th></tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {bom.lines.map((l) => {
+                    const g = l.code in gone;
+                    const x = g ? "line-through" : "";
+                    return (
+                    <tr key={l.code} className={g ? "bg-rose-50/60 text-slate-400" : ""}>
+                      <td className={"px-3 py-2 text-xs text-slate-400 " + x}>{l.sno}</td>
+                      <td className="px-3 py-2 font-mono text-xs"><span className={x}>{l.code}</span>{l.alt.length > 0 && <div className="text-[11px] text-slate-400">also {l.alt.join(", ")}</div>}</td>
+                      <td className="px-3 py-2">
+                        <span className={x}>{l.name}</span>
+                        {g && (
+                          <div className="mt-0.5 text-xs text-rose-700">
+                            <b>Deleted:</b> {gone[l.code]}
+                            <button type="button" className="ml-2 font-medium text-brand-700 underline" onClick={() => setGone((m) => Object.fromEntries(Object.entries(m).filter(([c]) => c !== l.code)))}>Undo</button>
+                          </div>
+                        )}
+                      </td>
+                      <td className={"px-3 py-2 text-xs text-slate-500 " + x}>{l.make}</td>
+                      <td className={"px-3 py-2 text-right tabular-nums " + x}>{l.qty} <span className="text-xs text-slate-400">{l.unit}</span></td>
+                      <td className="px-3 py-2">
+                        <div className="flex flex-col items-start gap-1">
+                          {g ? <span className="chip bg-rose-100 text-rose-700">deleted</span> : haveCode.has(l.code) ? <span className="chip bg-slate-100 text-slate-600">in system</span> : <span className="chip bg-violet-50 text-violet-700">new part</span>}
+                          {!g && <button type="button" className="whitespace-nowrap rounded-lg px-2 py-0.5 text-xs font-medium text-rose-600 ring-1 ring-rose-200 hover:bg-rose-50" onClick={() => { setDel(l); setReason(""); }}>🗑 Delete</button>}
+                        </div>
+                      </td>
+                    </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div className="space-y-2">
+              {extra.length ? (
+                <>
+                  <ChildPartsEditor kids={extra} setKids={setExtra} parts={parts} title="Child parts added by hand" />
+                  {twice.length > 0 && <p className="rounded-lg bg-rose-50 px-3 py-1.5 text-xs text-rose-800">Not added, already in the list: {twice.map((k) => k.code).join(", ")}. To change its qty, delete that EBOM row (with reason) and add it here.</p>}
+                  {noQty.length > 0 && <p className="text-xs text-amber-800">Give a qty per FG for: {noQty.map((k) => k.code).join(", ")}</p>}
+                  {added.length > 0 && <p className="text-xs text-brand-700">✓ {added.length} child part{added.length > 1 ? "s" : ""} added by hand will go into the BOM with the EBOM rows.</p>}
+                </>
+              ) : (
+                <button type="button" className="btn border-dashed border-violet-300 px-3 py-1.5 text-xs text-violet-800" onClick={() => setExtra([blankChild()])}>+ Add child part manually</button>
+              )}
+            </div>
+            {bom.skipped.length > 0 && (
+              <p className="text-xs text-amber-800">Not added (no SAP code): {bom.skipped.map((s) => `${s.sno} ${s.desc}`).join("; ")}. Add them in <Link className="underline" href="/masters/parts">Child parts</Link> if you plan them.</p>
+            )}
+            {del && (
+              <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 p-4" onMouseDown={(x) => x.target === x.currentTarget && setDel(null)}>
+                <div className="w-full max-w-md space-y-3 rounded-2xl bg-white p-5 shadow-2xl">
+                  <div className="text-base font-semibold text-slate-900">Delete this child part?</div>
+                  <div className="rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-900">
+                    <b className="font-mono">{del.code}</b> · {del.name} · {del.qty} {del.unit} per FG
+                  </div>
+                  <label className="block space-y-1 text-xs font-medium text-slate-600">
+                    Reason for deleting *
+                    <textarea autoFocus rows={3} className="input w-full text-sm" placeholder="e.g. Not used in this variant, R&D confirmed by mail" value={reason} onChange={(x) => setReason(x.target.value)} />
+                  </label>
+                  <p className="text-xs text-slate-500">It will not go into the BOM. The reason is kept on record with this EBOM. You can undo until you save.</p>
+                  <div className="flex justify-end gap-2">
+                    <button type="button" className="btn" onClick={() => setDel(null)}>Cancel</button>
+                    <button type="button" className="rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-40" disabled={reason.trim().length < 3}
+                      onClick={() => { setGone({ ...gone, [del.code]: reason.trim() }); setDel(null); }}>Yes, delete</button>
+                  </div>
+                </div>
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <button className="btn-primary" disabled={pending || !form.code.trim() || !form.name.trim() || !total} onClick={save}>
+                {pending ? "Saving…" : `Create FG, BOM (${total} parts${added.length ? `, ${added.length} added by hand` : ""}) and link`}
+              </button>
+              <button className="btn" onClick={() => setE(null)}>Cancel</button>
+            </div>
+          </div>
+  ) : null;
+
   return (
     <div className="space-y-4">
+      <input ref={fileRef} type="file" className="hidden" accept=".xlsx,.xlsm,.pdf,image/*" onChange={(ev) => { onFile(ev.target.files?.[0]); ev.target.value = ""; }} />
       {/* daily follow-up alert: all companies */}
       {follow.length > 0 && (() => {
         const urgent = due.filter((f) => f.level === "urgent").length;
@@ -367,148 +513,6 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
         </div>
       )}
 
-      {/* upload */}
-      <div className="card space-y-4 p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="font-semibold text-slate-900">Upload EBOM from R&amp;D</h2>
-            <p className="text-xs text-slate-500">The Excel R&amp;D mails you (.xlsx), one file per part. PDF also works (read by AI).</p>
-          </div>
-          <label className="btn-primary cursor-pointer">
-            {busy || "⬆ Upload EBOM (Excel / PDF)"}
-            <input type="file" className="hidden" accept=".xlsx,.xlsm,.pdf,image/*" disabled={!!busy} onChange={(ev) => { onFile(ev.target.files?.[0]); ev.target.value = ""; }} />
-          </label>
-        </div>
-
-        {e && bom && (
-          <div className="space-y-4 rounded-2xl border border-slate-200 p-4">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-              <span className="chip bg-slate-100 text-slate-700">{e.file}</span>
-              {[e.doc, e.rev && "Rev " + e.rev, e.date, e.model && "Model " + e.model].filter(Boolean).join(" · ")}
-            </div>
-            {form.customer_id && form.customerPartNo.trim() && (
-              <div className="rounded-xl border border-slate-200 p-3">
-                <div className="mb-2 text-xs font-semibold text-slate-800">Customer PO (PDF) <span className="font-normal text-slate-500">· PO no., part no. and basic price are read from page 1</span></div>
-                <PoBox customerId={form.customer_id} custPartNo={form.customerPartNo.trim()} pos={posOf(form.customer_id, form.customerPartNo)} hasAi={hasAi} stage={poStage(form.code)} />
-              </div>
-            )}
-            <div className="grid gap-3 md:grid-cols-2">
-              <label className="space-y-1 text-xs font-medium text-slate-600">
-                Customer {e.customer && <span className="text-slate-400">(EBOM says {e.customer})</span>}
-                <select className="input w-full" value={form.customer_id} onChange={(x) => setForm({ ...form, customer_id: x.target.value })}>
-                  <option value="">— not linked to a customer —</option>
-                  {data.customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </select>
-              </label>
-              <label className="space-y-1 text-xs font-medium text-slate-600">
-                Customer part no.
-                <input className="input w-full font-mono" value={form.customerPartNo} onChange={(x) => setForm({ ...form, customerPartNo: x.target.value })} />
-              </label>
-              <label className="space-y-1 text-xs font-medium text-slate-600">
-                Our FG code (SAP code)
-                <input className="input w-full font-mono" value={form.code} onChange={(x) => setForm({ ...form, code: x.target.value })} />
-                <div><Stage code={form.code} /></div>
-              </label>
-              <label className="space-y-1 text-xs font-medium text-slate-600">
-                FG name
-                <input className="input w-full" value={form.name} onChange={(x) => setForm({ ...form, name: x.target.value })} />
-              </label>
-            </div>
-            <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-slate-600">
-              {e.devNo && <span>Development no. <b className="font-mono">{e.devNo}</b></span>}
-              {e.prodNo && <span>Production no. <b className="font-mono">{e.prodNo}</b></span>}
-            </div>
-
-            <div className="space-y-1 text-sm">
-              {link?.rnd_sent_on && !link.product_id && <p className="rounded-xl bg-sky-50 px-3 py-2 text-sky-800">✓ This is the part you sent to R&amp;D on {link.rnd_sent_on} ({custName.get(link.customer_id)} {link.customer_part_no}). It will be linked and leave the waiting list.</p>}
-              {linkedFg && linkedFg.code.toUpperCase() !== form.code.trim().toUpperCase() && !sameCode && (
-                <p className="rounded-xl bg-amber-50 px-3 py-2 text-amber-900">Our part <b className="font-mono">{linkedFg.code}</b> gets its new code <b className="font-mono">{form.code}</b>{fgStage(linkedFg.code) === "Development" && fgStage(form.code) === "Mass production" ? " (development → mass production)" : ""}. Its plans and history stay with it.</p>
-              )}
-              {sameCode && <p className="rounded-xl bg-slate-50 px-3 py-2 text-slate-700">FG <b className="font-mono">{sameCode.code}</b> already exists: its BOM ({sameCode.bom} parts) will be replaced by this EBOM.</p>}
-              {!form.customer_id && <p className="rounded-xl bg-rose-50 px-3 py-2 text-rose-800">Choose the customer so their part no. {form.customerPartNo} is linked to this FG.</p>}
-            </div>
-
-            <div className="overflow-x-auto rounded-xl border border-slate-200">
-              <table className="w-full text-sm">
-                <thead className="bg-slate-50 text-left text-xs text-slate-500">
-                  <tr><th className="px-3 py-2">S. No.</th><th className="px-3 py-2">SAP code</th><th className="px-3 py-2">Child part</th><th className="px-3 py-2">Make</th><th className="px-3 py-2 text-right">Qty / FG</th><th className="px-3 py-2"></th></tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {bom.lines.map((l) => {
-                    const g = l.code in gone;
-                    const x = g ? "line-through" : "";
-                    return (
-                    <tr key={l.code} className={g ? "bg-rose-50/60 text-slate-400" : ""}>
-                      <td className={"px-3 py-2 text-xs text-slate-400 " + x}>{l.sno}</td>
-                      <td className="px-3 py-2 font-mono text-xs"><span className={x}>{l.code}</span>{l.alt.length > 0 && <div className="text-[11px] text-slate-400">also {l.alt.join(", ")}</div>}</td>
-                      <td className="px-3 py-2">
-                        <span className={x}>{l.name}</span>
-                        {g && (
-                          <div className="mt-0.5 text-xs text-rose-700">
-                            <b>Deleted:</b> {gone[l.code]}
-                            <button type="button" className="ml-2 font-medium text-brand-700 underline" onClick={() => setGone((m) => Object.fromEntries(Object.entries(m).filter(([c]) => c !== l.code)))}>Undo</button>
-                          </div>
-                        )}
-                      </td>
-                      <td className={"px-3 py-2 text-xs text-slate-500 " + x}>{l.make}</td>
-                      <td className={"px-3 py-2 text-right tabular-nums " + x}>{l.qty} <span className="text-xs text-slate-400">{l.unit}</span></td>
-                      <td className="px-3 py-2">
-                        <div className="flex flex-col items-start gap-1">
-                          {g ? <span className="chip bg-rose-100 text-rose-700">deleted</span> : haveCode.has(l.code) ? <span className="chip bg-slate-100 text-slate-600">in system</span> : <span className="chip bg-violet-50 text-violet-700">new part</span>}
-                          {!g && <button type="button" className="whitespace-nowrap rounded-lg px-2 py-0.5 text-xs font-medium text-rose-600 ring-1 ring-rose-200 hover:bg-rose-50" onClick={() => { setDel(l); setReason(""); }}>🗑 Delete</button>}
-                        </div>
-                      </td>
-                    </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            <div className="space-y-2">
-              {extra.length ? (
-                <>
-                  <ChildPartsEditor kids={extra} setKids={setExtra} parts={parts} title="Child parts added by hand" />
-                  {twice.length > 0 && <p className="rounded-lg bg-rose-50 px-3 py-1.5 text-xs text-rose-800">Not added, already in the list: {twice.map((k) => k.code).join(", ")}. To change its qty, delete that EBOM row (with reason) and add it here.</p>}
-                  {noQty.length > 0 && <p className="text-xs text-amber-800">Give a qty per FG for: {noQty.map((k) => k.code).join(", ")}</p>}
-                  {added.length > 0 && <p className="text-xs text-brand-700">✓ {added.length} child part{added.length > 1 ? "s" : ""} added by hand will go into the BOM with the EBOM rows.</p>}
-                </>
-              ) : (
-                <button type="button" className="btn border-dashed border-violet-300 px-3 py-1.5 text-xs text-violet-800" onClick={() => setExtra([blankChild()])}>+ Add child part manually</button>
-              )}
-            </div>
-            {bom.skipped.length > 0 && (
-              <p className="text-xs text-amber-800">Not added (no SAP code): {bom.skipped.map((s) => `${s.sno} ${s.desc}`).join("; ")}. Add them in <Link className="underline" href="/masters/parts">Child parts</Link> if you plan them.</p>
-            )}
-            {del && (
-              <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 p-4" onMouseDown={(x) => x.target === x.currentTarget && setDel(null)}>
-                <div className="w-full max-w-md space-y-3 rounded-2xl bg-white p-5 shadow-2xl">
-                  <div className="text-base font-semibold text-slate-900">Delete this child part?</div>
-                  <div className="rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-900">
-                    <b className="font-mono">{del.code}</b> · {del.name} · {del.qty} {del.unit} per FG
-                  </div>
-                  <label className="block space-y-1 text-xs font-medium text-slate-600">
-                    Reason for deleting *
-                    <textarea autoFocus rows={3} className="input w-full text-sm" placeholder="e.g. Not used in this variant, R&D confirmed by mail" value={reason} onChange={(x) => setReason(x.target.value)} />
-                  </label>
-                  <p className="text-xs text-slate-500">It will not go into the BOM. The reason is kept on record with this EBOM. You can undo until you save.</p>
-                  <div className="flex justify-end gap-2">
-                    <button type="button" className="btn" onClick={() => setDel(null)}>Cancel</button>
-                    <button type="button" className="rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-40" disabled={reason.trim().length < 3}
-                      onClick={() => { setGone({ ...gone, [del.code]: reason.trim() }); setDel(null); }}>Yes, delete</button>
-                  </div>
-                </div>
-              </div>
-            )}
-            <div className="flex flex-wrap gap-2">
-              <button className="btn-primary" disabled={pending || !form.code.trim() || !form.name.trim() || !total} onClick={save}>
-                {pending ? "Saving…" : `Create FG, BOM (${total} parts${added.length ? `, ${added.length} added by hand` : ""}) and link`}
-              </button>
-              <button className="btn" onClick={() => setE(null)}>Cancel</button>
-            </div>
-          </div>
-        )}
-      </div>
-
       {/* waiting */}
       <div className="card overflow-hidden">
         <div className="border-b border-slate-100 px-5 py-4">
@@ -534,6 +538,11 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
                 {followOf.get(l.customer_id + "|" + l.customer_part_no)?.level === "done" ? <span className="chip bg-emerald-50 text-emerald-700">Followed up today</span> : <span className="chip bg-amber-50 text-amber-800">Follow-up due</span>}
                 <button className="text-xs text-slate-400 hover:text-rose-600 hover:underline" onClick={() => unsend(l.customer_id, l.customer_part_no)}>Remove from R&amp;D list</button>
               </div>
+              <div className="flex flex-wrap items-center gap-2 px-5 pb-3">
+                {ebomBtn(l, "⬆ Upload EBOM")}
+                <span className="text-[11px] text-slate-400">R&amp;D&apos;s Excel (or PDF) for {l.customer_part_no}</span>
+              </div>
+              {tgt?.key === l.customer_id + "|" + l.customer_part_no && <div className="px-5 pb-4">{preview}</div>}
               </div>
             ))}
           </div>
@@ -583,7 +592,9 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
                         <div className="flex flex-wrap items-start gap-3 rounded-xl bg-slate-50 px-3 py-2">
                           <span className="pt-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Customer PO{linksOf(f.id).length > 1 ? ` · ${l.customer_part_no}` : ""}</span>
                           <div className="min-w-0 flex-1"><PoBox customerId={l.customer_id} custPartNo={l.customer_part_no} pos={posOf(l.customer_id, l.customer_part_no)} hasAi={hasAi} stage={poStage(f.code)} /></div>
+                          {ebomBtn(l, "⬆ Upload new EBOM")}
                         </div>
+                        {tgt?.key === l.customer_id + "|" + l.customer_part_no && <div className="mt-3">{preview}</div>}
                       </td>
                     </tr>
                   ))}
@@ -595,6 +606,15 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
         ) : (
           <p className="px-5 py-6 text-sm text-slate-500">No EBOM uploaded yet.</p>
         )}
+      </div>
+
+      {/* EBOM for a part not in the lists */}
+      <div className="card space-y-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-slate-500">EBOM for a part that is not in the lists above? Upload it here (Excel, or PDF read by AI).</p>
+          <button className="btn px-3 py-1.5 text-xs" disabled={!!busy} onClick={() => pick(null)}>{busy && tgt?.key === "any" ? busy : "⬆ Upload EBOM (other part)"}</button>
+        </div>
+        {tgt?.key === "any" && preview}
       </div>
 
       {msg && <div className="fixed bottom-4 right-4 z-50 max-w-md rounded-xl bg-slate-900 px-4 py-3 text-sm text-white shadow-lg" onClick={() => setMsg("")}>{msg}</div>}
