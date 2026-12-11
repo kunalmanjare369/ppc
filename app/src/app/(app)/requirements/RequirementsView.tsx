@@ -44,8 +44,8 @@ export function LinkPicker({ products, onLink, disabled, desc = "", parts = [] }
   const filled = kids.filter((k) => k.code.trim());
   const reset = () => { setV(""); setD(null); setKids([blankChild()]); setOpen(false); };
   const go = () => {
-    if (!code || (isNew && !form.name.trim())) return;
-    onLink(code, isNew ? { ...form, children: filled.map((k) => ({ code: k.code.trim(), name: k.name.trim(), qty: Number(k.qty) || 0, unit: k.unit.trim() || "Nos", make: k.make.trim() })) } : undefined);
+    if (!code) return;
+    onLink(code, isNew ? { ...form, name: form.description.split("\n")[0].trim() || desc || code, children: filled.map((k) => ({ code: k.code.trim(), name: k.name.trim(), qty: Number(k.qty) || 0, unit: k.unit.trim() || "Nos", make: k.make.trim() })) } : undefined);
     reset();
   };
   const lbl = "space-y-0.5 text-[11px] font-medium text-slate-600";
@@ -75,19 +75,8 @@ export function LinkPicker({ products, onLink, disabled, desc = "", parts = [] }
             Description (given by R&amp;D)
             <textarea className="input w-full py-1.5 text-xs" rows={2} value={form.description} onChange={(e) => setD({ ...form, description: e.target.value })} />
           </label>
+          {/* name, manufacturer part no. and supplier are filled later in Parts by company → Edit */}
           <div className="grid gap-2 sm:grid-cols-2">
-            <label className={lbl + " sm:col-span-2"}>
-              Part name *
-              <input className="input w-full py-1.5 text-xs" value={form.name} onChange={(e) => setD({ ...form, name: e.target.value })} />
-            </label>
-            <label className={lbl}>
-              Manufacturer part no.
-              <input className="input w-full py-1.5 font-mono text-xs" placeholder="e.g. 190750112100986" value={form.mfr_part_no} onChange={(e) => setD({ ...form, mfr_part_no: e.target.value })} />
-            </label>
-            <label className={lbl}>
-              Supplier name
-              <input className="input w-full py-1.5 text-xs" value={form.supplier} onChange={(e) => setD({ ...form, supplier: e.target.value })} />
-            </label>
             <label className={lbl}>
               Date
               <input type="date" className="input w-full py-1.5 text-xs" value={form.added_on} onChange={(e) => setD({ ...form, added_on: e.target.value })} />
@@ -97,7 +86,7 @@ export function LinkPicker({ products, onLink, disabled, desc = "", parts = [] }
           <ChildPartsEditor kids={kids} setKids={setKids} parts={parts} />
 
           <div className="flex gap-2">
-            <button className="btn-primary px-3 py-1.5 text-xs" disabled={disabled || !form.name.trim()} onClick={go}>Add &amp; link{filled.length ? ` with ${filled.length} child part${filled.length > 1 ? "s" : ""}` : ""}</button>
+            <button className="btn-primary px-3 py-1.5 text-xs" disabled={disabled} onClick={go}>Add &amp; link{filled.length ? ` with ${filled.length} child part${filled.length > 1 ? "s" : ""}` : ""}</button>
             <button className="btn px-3 py-1.5 text-xs" onClick={reset}>Cancel</button>
           </div>
         </div>
