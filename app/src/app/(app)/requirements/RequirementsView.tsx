@@ -123,6 +123,14 @@ export function RequirementsView({ data, plans }: { data: DemandData; plans: Pla
   const copyNew = () => {
     const txt = ["New customer part numbers — please create part no. in our system:", ...uniqNew.map((d) => `${custName.get(d.customer_id)} | ${d.part} | ${d.desc} | ${locationName(locById.get(d.location_id) ?? { city: "", plant: "" })}`)].join("\n");
     navigator.clipboard.writeText(txt).then(() => setCopied(true));
+    // copied = sent: they now wait on the R&D page until the EBOM comes back
+    const unsent = uniqNew.filter((d) => !linkRow.get(d.customer_id + "|" + partKey(d.part))?.rnd_sent_on);
+    if (unsent.length)
+      start(async () => {
+        const r = await saveRows("customer_parts", unsent.map((d) => ({ customer_id: d.customer_id, customer_part_no: d.part, description: d.desc, rnd_sent_on: today })));
+        setMsg(r.ok ? `Copied. ${unsent.length} new part${unsent.length > 1 ? "s" : ""} sent to R&D today: see the R&D page.` : "Error: " + r.error);
+        if (r.ok) router.refresh();
+      });
   };
   const linkTo = (customer_id: string, customer_part_no: string, description: string, product_id: string) =>
     start(async () => {
@@ -199,7 +207,7 @@ export function RequirementsView({ data, plans }: { data: DemandData; plans: Pla
                 <div className="text-xs text-rose-700/80">New part: ask R&amp;D to create it. Already exists under another number? Link it on the right.</div>
               </div>
             </div>
-            <button className="btn" onClick={copyNew}>{copied ? "Copied ✓" : "Copy list for R&D"}</button>
+            <button className="btn" onClick={copyNew}>{copied ? "Copied ✓" : "Send to R&D (copy list)"}</button>
           </div>
           <div className="max-h-96 divide-y divide-rose-100 overflow-auto">
             {uniqNew.map((d) => {
@@ -212,6 +220,11 @@ export function RequirementsView({ data, plans }: { data: DemandData; plans: Pla
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="whitespace-nowrap rounded-lg bg-rose-50 px-2 py-1 font-mono text-sm font-semibold text-rose-700 ring-1 ring-rose-200">{d.part}</span>
                       <span className="text-sm font-medium text-slate-800">{custName.get(d.customer_id)}</span>
+                      {linkRow.get(d.customer_id + "|" + partKey(d.part))?.rnd_sent_on ? (
+                        <Link href="/rnd" className="chip bg-sky-50 text-sky-700 hover:underline">With R&amp;D since {linkRow.get(d.customer_id + "|" + partKey(d.part))!.rnd_sent_on}</Link>
+                      ) : (
+                        <span className="chip bg-amber-50 text-amber-800">Not sent to R&amp;D</span>
+                      )}
                     </div>
                     <div className="mt-1.5 text-sm text-slate-700">{d.desc || <span className="text-slate-400">No description in the mail</span>}</div>
                     <div className="mt-1 text-xs text-slate-500">

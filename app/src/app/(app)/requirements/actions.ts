@@ -78,8 +78,12 @@ export async function readScreenshot(form: FormData) {
   if (!key) return { ok: false, error: "Screenshot reading needs GEMINI_API_KEY in the server settings." };
   const file = form.get("file");
   if (!(file instanceof File)) return { ok: false, error: "No file." };
-  const prompt =
-    "This is a customer delivery schedule (an e-mail, sheet or document). If you see mail header lines (From:, Sent:, Subject:), write them first, one per line, as written. " +
+  const prompt = form.get("mode") === "ebom"
+    ? "This is an engineering bill of material / part list. Copy it top to bottom as plain text, one line per row, cells separated by a TAB character. " +
+      "Include the header cells (Product, Model, Customer Name, Customer Part No., Development No, Production No, Document No., Revision, Date) as 'Label: value' cells, " +
+      "then the table heading row and every table row exactly as written (S. No., description, manufacturer part no., make, SAP code, unit, norm, legend, remark). " +
+      "Write a cell that has several lines on one line. Keep empty cells empty. Do not add or guess anything. Plain text only, no markdown."
+    : "This is a customer delivery schedule (an e-mail, sheet or document). If you see mail header lines (From:, Sent:, Subject:), write them first, one per line, as written. " +
     "Then copy the FIRST table that has month columns, exactly: the heading row as written, then one line per row, cells separated by a TAB character. " +
     "Keep empty cells empty, write numbers without commas, keep words like Cutoff as written. Do not add, guess or total anything. Output plain text only, no markdown.";
   const body = JSON.stringify({
