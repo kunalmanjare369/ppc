@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { saveRows } from "@/app/actions";
 import { saveSchedule, readScreenshot } from "../actions";
+import { shrink } from "../../rnd/PoBox";
 import { parseText, parseGrid, mailMeta, matchProduct, ymOf, ymIso, ymLabel, type ReqTable } from "@/lib/mail-schedule";
 import { parseCsv } from "@/lib/stock-file";
 import { latestDemand, locationName, partKey } from "@/lib/demand";
@@ -126,7 +127,25 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
     setPick({});
     return list.length;
   };
+  // a screenshot (Win+Shift+S) pasted in the box, or from the Paste screenshot button: read by AI
+  const shot = (b: Blob, type: string) => onFile(new File([b], `Schedule screenshot ${today()}.${type.split("/")[1]?.replace("jpeg", "jpg") || "png"}`, { type }));
+  const fromClipboard = async () => {
+    try {
+      for (const item of await navigator.clipboard.read()) {
+        const type = item.types.find((t) => t.startsWith("image/"));
+        if (type) return shot(await item.getType(type), type);
+      }
+      setErr("No screenshot copied. Press Win+Shift+S, select the schedule table, then click Paste screenshot.");
+    } catch {
+      setErr("Click in the box above and press Ctrl+V to paste the screenshot.");
+    }
+  };
   const onPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const img = [...e.clipboardData.files].find((x) => x.type.startsWith("image/"));
+    if (img && !e.clipboardData.getData("text/plain")) {
+      e.preventDefault();
+      return shot(img, img.type);
+    }
     const html = e.clipboardData.getData("text/html");
     const plain = e.clipboardData.getData("text/plain");
     setFound(null);
@@ -157,6 +176,7 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
         setText(await f.text());
       } else if (/^image\/|application\/pdf/.test(f.type)) {
         if (!hasAi) return setErr("Reading screenshots needs the Gemini key on the server. Paste the mail text instead.");
+        if (f.type.startsWith("image/")) f = await shrink(f);
         if (f.size > 3.8e6) return setErr("File is over 3.8 MB. Crop the screenshot to the table and try again.");
         setBusy("Reading the screenshot with AI… (10-20 s)");
         const fd = new FormData();
@@ -253,7 +273,7 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
       <Step n={1} title={trial ? "Paste the marketing mail, or type the trial parts" : "Paste the mail or upload the file"} done={step1}>
         <textarea
           className="input h-40 w-full font-mono text-xs"
-          placeholder={"Open the customer's mail, select all (Ctrl+A), copy (Ctrl+C) and paste here (Ctrl+V).\nThe whole thread is fine: the latest table is read first."}
+          placeholder={"Open the customer's mail, select all (Ctrl+A), copy (Ctrl+C) and paste here (Ctrl+V). A screenshot (Win+Shift+S) can be pasted here too.\nThe whole thread is fine: the latest table is read first."}
           value={text}
           onPaste={onPaste}
           onChange={(e) => {
@@ -266,6 +286,7 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
             Upload file
             <input type="file" className="hidden" accept=".xlsx,.xlsm,.csv,.txt,.eml,image/*,application/pdf" onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ""; }} />
           </label>
+          {hasAi && <button type="button" className="btn" disabled={!!busy} title="Win+Shift+S, select the schedule table, then click here (or Ctrl+V in the box)" onClick={fromClipboard}>📋 Paste screenshot</button>}
           <span className="text-xs text-slate-500">Excel · CSV · text · {hasAi ? "screenshot / photo / PDF (read by AI)" : "screenshots need the AI key"}</span>
           {(text || found) && <button className="ml-auto text-xs text-slate-500 hover:underline" onClick={() => { setText(""); setFound(null); setErr(""); setPick({}); setTrialRows(null); }}>Clear</button>}
         </div>

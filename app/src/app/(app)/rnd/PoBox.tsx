@@ -8,7 +8,7 @@ import { savePo, deletePo } from "./actions";
 import { parsePo, pickLine, STAGE_LABEL, type PoLine, type PoStage } from "@/lib/po";
 
 /** Big screenshots → JPEG, longest side 2000 px: smaller upload, faster read. */
-async function shrink(f: File): Promise<File> {
+export async function shrink(f: File): Promise<File> {
   if (f.size < 1.2e6) return f;
   const img = await createImageBitmap(f);
   const k = Math.min(1, 2000 / Math.max(img.width, img.height));
