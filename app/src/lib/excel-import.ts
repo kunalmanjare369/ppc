@@ -300,6 +300,7 @@ export async function saveImport(sb: SupabaseClient, p: ParsedImport, planName?:
     must(await sb.from("bom").delete().in("product_id", fgIds), "bom delete");
     const rows = p.bom.map((b) => ({ product_id: prodId.get(b.fg)!, part_id: partId.get(b.part)!, qty: b.qty }));
     for (let i = 0; i < rows.length; i += 500) must(await sb.from("bom").insert(rows.slice(i, i + 500)), "bom");
+    must(await sb.rpc("snap_bom", { ids: fgIds }), "BOM revisions");
     report.push(`${rows.length} BOM lines for ${fgIds.length} FGs`);
   }
 

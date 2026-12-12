@@ -11,7 +11,10 @@ export type Schedule = { id: string; customer_id: string; received_on: string; s
 export type ScheduleLine = { schedule_id: string; location_id: string; customer_part_no: string; description: string | null; month: string; qty: number; firm: boolean; cutoff: boolean; ship_to_id?: string | null };
 
 export type Cell = { qty: number; firm: boolean; cutoff: boolean; prev: number | null };
-export type DemandRow = { location_id: string; ship_to_id: string | null; customer_id: string; part: string; desc: string; cells: Map<string, Cell>; received_on: string };
+/** missed: later schedules for the same delivery location that left this part out; missingSince: the first of them. */
+export type DemandRow = { location_id: string; ship_to_id: string | null; customer_id: string; part: string; desc: string; cells: Map<string, Cell>; received_on: string; missed: number; missingSince: string | null };
+/** A part left out of this many later mails (same location) is flagged as probably dropped by the customer. */
+export const DROPPED_AFTER = 2;
 
 export const partKey = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
 export const locationName = (l: Pick<CustLocation, "city" | "plant">) => [l.plant, l.city].filter(Boolean).join(", ");
@@ -22,15 +25,28 @@ export function latestDemand(schedules: Schedule[], lines: ScheduleLine[]): Dema
   const byId = new Map(order.map((s, i) => [s.id, { s, i }]));
   const sorted = lines.filter((l) => byId.has(l.schedule_id)).sort((a, b) => byId.get(a.schedule_id)!.i - byId.get(b.schedule_id)!.i);
   const out = new Map<string, DemandRow>();
+  const lastIn = new Map<string, number>(); // row key → index of the latest schedule that has it
+  const locScheds = new Map<string, Set<number>>(); // location → schedules with lines for it
   for (const l of sorted) {
-    const s = byId.get(l.schedule_id)!.s;
-    const key = l.location_id + "|" + (l.ship_to_id ?? "") + "|" + partKey(l.customer_part_no);
+    const { s, i } = byId.get(l.schedule_id)!;
+    // one demand per delivery location + part: the dispatch-to company is a detail of the latest line,
+    // so changing it between mails does not create a second demand
+    const key = l.location_id + "|" + partKey(l.customer_part_no);
     let d = out.get(key);
-    if (!d) out.set(key, (d = { location_id: l.location_id, ship_to_id: l.ship_to_id ?? null, customer_id: s.customer_id, part: l.customer_part_no, desc: "", cells: new Map(), received_on: s.received_on }));
+    if (!d) out.set(key, (d = { location_id: l.location_id, ship_to_id: null, customer_id: s.customer_id, part: l.customer_part_no, desc: "", cells: new Map(), received_on: s.received_on, missed: 0, missingSince: null }));
+    d.ship_to_id = l.ship_to_id ?? null;
+    lastIn.set(key, i);
+    if (!locScheds.has(l.location_id)) locScheds.set(l.location_id, new Set());
+    locScheds.get(l.location_id)!.add(i);
     const old = d.cells.get(l.month);
     d.cells.set(l.month, { qty: l.qty, firm: l.firm, cutoff: l.cutoff, prev: old && old.qty !== l.qty ? old.qty : null });
     d.desc = l.description || d.desc;
     d.received_on = s.received_on;
+  }
+  for (const [key, d] of out) {
+    const later = [...(locScheds.get(d.location_id) ?? [])].filter((i) => i > lastIn.get(key)!).sort((a, b) => a - b);
+    d.missed = later.length;
+    d.missingSince = later.length ? order[later[0]].received_on : null;
   }
   return [...out.values()];
 }

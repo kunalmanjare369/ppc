@@ -5,7 +5,7 @@ import Link from "next/link";
 import { deleteRows, saveRows } from "@/app/actions";
 import { applyToPlan } from "./actions";
 import { linkByCode } from "../rnd/actions";
-import { latestDemand, locationName, partKey } from "@/lib/demand";
+import { DROPPED_AFTER, latestDemand, locationName, partKey } from "@/lib/demand";
 import { ymOf, ymIso, ymLabel } from "@/lib/mail-schedule";
 import type { DemandData } from "@/lib/data";
 import { fmt } from "@/lib/format";
@@ -295,6 +295,11 @@ export function RequirementsView({ data, plans }: { data: DemandData; plans: Pla
                         <tr key={d.part} className="border-t border-slate-100">
                           <td className="p-2 pl-4">
                             <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-xs font-semibold text-slate-800">{d.part}</span>
+                            {d.missed >= DROPPED_AFTER && (
+                              <span className="ml-1.5 chip bg-amber-100 text-amber-800" title="Its qty is still counted. Confirm with the customer, or delete the old schedule lines.">
+                                ⚠ Not in the last {d.missed} mails · since {d.missingSince!.split("-").reverse().join(".")}
+                              </span>
+                            )}
                             <div className="mt-1 max-w-64 truncate text-xs text-slate-500" title={d.desc}>{d.desc}</div>
                           </td>
                           <td className="p-2 text-center"><span className={`grid h-6 w-6 place-items-center rounded-full text-xs font-bold ${p ? "bg-brand-100 text-brand-800" : "bg-rose-100 text-rose-600"}`}>{p ? "=" : "?"}</span></td>

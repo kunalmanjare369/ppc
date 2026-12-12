@@ -50,7 +50,22 @@ export const loadPlan = cache(async (id: string): Promise<PlanData | null> => {
     all(sb.from("plan_parts").select("*").eq("plan_id", id).limit(10000)),
   ]);
   if (!plan) return null;
-  return { plan, lines, products, parts, bom, planProducts, planLines, planParts } as PlanData;
+  const [revs, links, pos] = await Promise.all([
+    all<{ product_id: string; rev: number; created_at: string }>(sb.from("bom_revisions").select("product_id, rev, created_at").order("rev").limit(50000)),
+    all<{ customer_id: string; customer_part_no: string; product_id: string | null }>(sb.from("customer_parts").select("customer_id, customer_part_no, product_id").not("product_id", "is", null).limit(10000)),
+    all<{ customer_id: string; customer_part_no: string; po_no: string; rate: number | null; created_at: string }>(
+      sb.from("customer_pos").select("customer_id, customer_part_no, po_no, rate, created_at").order("created_at", { ascending: false }).limit(10000),
+    ),
+  ]);
+  const bomRevs = [...new Map(revs.map((r) => [r.product_id, r])).values()]; // ordered by rev: the last one wins
+  const posOf = (c: string, no: string) => pos.filter((x) => x.customer_id === c && x.customer_part_no === no);
+  const recent = new Date(Date.now() - 45 * 864e5).toISOString(); // a price change is news for 45 days
+  const po = [...new Set(links.map((l) => l.product_id!))].map((product_id) => {
+    const mine = links.filter((l) => l.product_id === product_id).map((l) => ({ l, list: posOf(l.customer_id, l.customer_part_no) }));
+    const ch = mine.find(({ list }) => list[0]?.created_at > recent && list[0].rate != null && list[1]?.rate != null && Number(list[0].rate) !== Number(list[1].rate));
+    return { product_id, has: mine.some(({ list }) => list.length > 0), ...(ch && { part: ch.l.customer_part_no, po_no: ch.list[0].po_no, from: Number(ch.list[1].rate), to: Number(ch.list[0].rate) }) };
+  });
+  return { plan, lines, products, parts, bom, planProducts, planLines, planParts, bomRevs, po } as PlanData;
 });
 
 export async function loadMasters() {

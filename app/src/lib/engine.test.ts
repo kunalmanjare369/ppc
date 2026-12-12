@@ -63,3 +63,19 @@ test("adherence: run-rate needed to recover", () => {
   assert.equal(a.adherence, 0.8);
   assert.equal(a.requiredPerDay, 113); // (2600-800)/16
 });
+
+test("month 1 plans only the balance to dispatch, rounded up to the pack size", () => {
+  const d: PlanData = {
+    plan: { id: "p", name: "t", start_month: "2026-12-01", working_days: [26, 26], stock_date: null, available_manpower: 0, absenteeism_men: 0, status: "draft", notes: null },
+    lines: [],
+    products: [{ id: "F", code: "FG1", name: "fg", customer: "C", line_id: null, safety_days: 0, pack_size: 50 }],
+    parts: [],
+    bom: [],
+    planProducts: [{ product_id: "F", sales: [10000, 2000], safety_days: 0, fg_stock: 1500, wip: 0, line_stock: 0, dispatched: 4000 }],
+    planLines: [],
+    planParts: [],
+  };
+  assert.equal(computePlan(d).fg[0].net.orders[0], 4500); // (10000 - 4000) - 1500, not 8500
+  d.planProducts[0].fg_stock = 1490;
+  assert.equal(computePlan(d).fg[0].net.orders[0], 4550); // 4510 rounded up to 50
+});

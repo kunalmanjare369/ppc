@@ -33,6 +33,7 @@ export async function saveRows(table: Table, rows: Record<string, unknown>[]) {
   const sb = await createClient();
   const { error } = await sb.from(table).upsert(rows, { onConflict: KEYS[table] });
   if (error) return { ok: false, error: error.message };
+  if (table === "bom") await sb.rpc("snap_bom", { ids: [...new Set(rows.map((r) => r.product_id))] }); // new BOM revision if it changed
   revalidatePath("/", "layout");
   return { ok: true };
 }

@@ -24,6 +24,7 @@ export async function writeBom(sb: Awaited<ReturnType<typeof createClient>>, id:
     const { error } = await sb.from("bom").insert([...qty].map(([code, q]) => ({ product_id: id, part_id: partId.get(code)!, qty: q })));
     if (error) return { ok: false as const, error: error.message };
   }
+  await sb.rpc("snap_bom", { ids: [id] }); // new BOM revision if it changed
   return { ok: true as const, newParts: add.length, bomLines: qty.size };
 }
 

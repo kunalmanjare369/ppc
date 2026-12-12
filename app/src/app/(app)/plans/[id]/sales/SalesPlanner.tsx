@@ -13,7 +13,7 @@ export function SalesPlanner({ data, stock }: { data: PlanData; stock: { product
     const by = new Map(data.planProducts.map((p) => [p.product_id, p]));
     return data.products.map((p) => {
       const x = by.get(p.id) ?? emptyPlanProduct(p, n);
-      return { ...x, sales: Array.from({ length: n }, (_, i) => x.sales[i] ?? 0) };
+      return { ...x, dispatched: x.dispatched ?? 0, sales: Array.from({ length: n }, (_, i) => x.sales[i] ?? 0) };
     });
   }, [data, n]);
   const ed = useEditable(initial, (r) => r.product_id);
@@ -26,6 +26,13 @@ export function SalesPlanner({ data, stock }: { data: PlanData; stock: { product
   const [mail, setMail] = useState(false);
   const [note, setNote] = useState("");
   const [show, setShow] = useState({ ss: false, closing: true, days: true, excess: false });
+  // FG stock page freshness: entries older than 2 days, and FGs with demand but no FG stock entered
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const age = (d: string) => Math.round((Date.parse(today) - Date.parse(d)) / 864e5);
+  const old = stock.filter((s) => s.kind !== "disp" && age(s.as_on) > 2);
+  const hasFg = new Set(stock.filter((s) => s.kind === "fg").map((s) => s.product_id));
+  const noStock = result.fg.filter((f) => f.input.sales.some((x) => x) && !hasFg.has(f.product.id)).map((f) => f.product.code);
+  const month1 = data.plan.start_month.slice(0, 7);
   const customers = [...new Set(data.products.map((p) => p.customer ?? ""))].filter(Boolean).sort();
 
   const rows: Row[] = result.fg
@@ -46,6 +53,7 @@ export function SalesPlanner({ data, stock }: { data: PlanData; stock: { product
     { key: "line", label: "Line", type: "text", render: (r) => (r.r.product.line_id ? lineName.get(r.r.product.line_id) : <span className="bad">none</span>) },
     ...m.map((mm, i): Col<Row> => ({ key: `sales.${i}`, label: mm, group: "Sales plan (customer schedule)", edit: true, w: 72 })),
     { key: "safety_days", label: "Safety days", group: "Stock", edit: true, w: 60 },
+    { key: "dispatched", label: `Disp. ${m[0]}`, group: "Stock", edit: true, w: 72 },
     { key: "fg_stock", label: "FG", group: "Stock", edit: true, w: 70 },
     { key: "wip", label: "WIP", group: "Stock", edit: true, w: 60 },
     { key: "line_stock", label: "Line", group: "Stock", edit: true, w: 60 },
@@ -72,6 +80,7 @@ export function SalesPlanner({ data, stock }: { data: PlanData; stock: { product
         if (p) v = tot((r) => r.r.net.orders[+p[1]]);
         if (cl) v = tot((r) => r.r.net.closing[+cl[1]]);
         if (c.key === "fg_stock") v = tot((r) => r.fg_stock);
+        if (c.key === "dispatched") v = tot((r) => r.dispatched ?? 0);
         if (c.key === "r.totalStock") v = tot((r) => r.r.totalStock);
         return <td key={i} className={c.sticky ? "sticky-col" : "num"} style={c.sticky ? { position: "sticky", left: [0, 90, 240][i], zIndex: 2 } : undefined}>{v}</td>;
       })}
@@ -84,22 +93,24 @@ export function SalesPlanner({ data, stock }: { data: PlanData; stock: { product
         dirty={ed.dirty.size}
         pending={ed.pending}
         msg={ed.msg}
-        onSave={() => ed.save("plan_products", ({ product_id, sales, safety_days, fg_stock, wip, line_stock }) => ({ plan_id: data.plan.id, product_id, sales, safety_days, fg_stock, wip, line_stock }))}
+        onSave={() => ed.save("plan_products", ({ product_id, sales, safety_days, fg_stock, wip, line_stock, dispatched }) => ({ plan_id: data.plan.id, product_id, sales, safety_days, fg_stock, wip, line_stock, dispatched }))}
       >
         <button className="btn" onClick={() => setMail(!mail)}>Paste schedule from mail</button>
         {stock.length > 0 && (
           <button
             className="btn"
-            title="FG and WIP qty from the FG stock page go into the FG and WIP columns (only FGs that have a qty there). Press Save to keep them."
+            title="FG, WIP and this month's dispatch from the FG stock page go into the FG, WIP and Disp. columns (only FGs that have a qty there). Press Save to keep them."
             onClick={() => {
               const ch = new Map<string, Partial<PlanProduct>>();
-              for (const s of stock) ch.set(s.product_id, { ...ch.get(s.product_id), [s.kind === "fg" ? "fg_stock" : "wip"]: Number(s.qty) });
+              const col = { fg: "fg_stock", wip: "wip", disp: "dispatched" } as const;
+              // dispatch counts only for the plan's first month
+              for (const s of stock) if (s.kind !== "disp" || s.as_on.slice(0, 7) === month1) ch.set(s.product_id, { ...ch.get(s.product_id), [col[s.kind as keyof typeof col]]: Number(s.qty) });
               ed.patch(ch);
               const last = stock.map((s) => s.as_on).sort().at(-1)!.split("-").reverse().join(".");
-              setNote(`FG and WIP filled from the FG stock page for ${ch.size} FG${ch.size > 1 ? "s" : ""} (latest update ${last}). Press Save to keep them in this plan.`);
+              setNote(`FG, WIP and dispatched filled from the FG stock page for ${ch.size} FG${ch.size > 1 ? "s" : ""} (latest update ${last}). Press Save to keep them in this plan.`);
             }}
           >
-            ⬇ Take FG + WIP from FG stock
+            ⬇ Take FG + WIP + dispatched from FG stock
           </button>
         )}
         <input className="input w-56" placeholder="Search code / description" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -133,6 +144,12 @@ export function SalesPlanner({ data, stock }: { data: PlanData; stock: { product
           }}
         />
       )}
+      {(old.length > 0 || noStock.length > 0) && (
+        <div className="mb-2 space-y-0.5 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200">
+          {old.length > 0 && <div>⚠ <b>{new Set(old.map((s) => s.product_id)).size} FG</b> have FG / WIP stock older than 2 days on the FG stock page (oldest {Math.max(...old.map((s) => age(s.as_on)))} days). Update it before taking it into the plan.</div>}
+          {noStock.length > 0 && <div>⚠ <b>{noStock.length} FG</b> with a sales plan have no FG stock entered (counted as 0): {noStock.slice(0, 8).join(", ")}{noStock.length > 8 ? " …" : ""}</div>}
+        </div>
+      )}
       {note && ed.dirty.size > 0 && <p className="mb-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">{note}</p>}
       <Grid
         rows={rows}
@@ -142,7 +159,7 @@ export function SalesPlanner({ data, stock }: { data: PlanData; stock: { product
         footer={footer}
       />
       <p className="mt-2 text-xs text-slate-500">
-        Yellow cells are inputs: type, or paste a block from Excel (Ctrl+V fills right and down). Production plan = what brings closing stock up to safety stock (safety days × next month&apos;s daily sales), net of
+        Yellow cells are inputs: type, or paste a block from Excel (Ctrl+V fills right and down). Disp. = already dispatched in the first month: that month plans only the balance to dispatch (schedule − dispatched). Production is rounded up to the FG's pack / batch size (FG masters). Production plan = what brings closing stock up to safety stock (safety days × next month&apos;s daily sales), net of
         FG + WIP + line stock and earlier months&apos; production. Stock days: red under half the safety days, amber under safety days or over 3×.
       </p>
     </div>

@@ -73,7 +73,7 @@ export type Line = {
   cycle_time_sec: number | null;
   shift_minutes: number;
 };
-export type Product = { id: string; code: string; name: string; customer: string | null; line_id: string | null; safety_days: number; customer_part_no?: string | null };
+export type Product = { id: string; code: string; name: string; customer: string | null; line_id: string | null; safety_days: number; customer_part_no?: string | null; pack_size?: number };
 export type Part = {
   id: string;
   code: string;
@@ -97,6 +97,7 @@ export type Plan = {
   absenteeism_men: number;
   status: string;
   notes: string | null;
+  created_at?: string;
 };
 export type PlanProduct = {
   product_id: string;
@@ -105,6 +106,7 @@ export type PlanProduct = {
   fg_stock: number;
   wip: number;
   line_stock: number;
+  dispatched?: number; // already dispatched in the first month: only the balance is still to make
 };
 export type PlanLine = { line_id: string; shifts: (number | null)[] };
 export const PART_STOCK_FIELDS = [
@@ -130,6 +132,10 @@ export type PlanData = {
   planProducts: PlanProduct[];
   planLines: PlanLine[];
   planParts: PlanPart[];
+  /** latest BOM revision per FG (for "BOM changed after this plan was made") */
+  bomRevs?: { product_id: string; rev: number; created_at: string }[];
+  /** per FG: has it a customer PO, and did the latest PO change the price */
+  po?: { product_id: string; has: boolean; part?: string; from?: number; to?: number; po_no?: string }[];
 };
 
 export const emptyPlanProduct = (p: Product, n: number): PlanProduct => ({
@@ -139,6 +145,7 @@ export const emptyPlanProduct = (p: Product, n: number): PlanProduct => ({
   fg_stock: 0,
   wip: 0,
   line_stock: 0,
+  dispatched: 0,
 });
 export const emptyPlanPart = (part_id: string, n: number): PlanPart => ({
   part_id,
@@ -194,7 +201,9 @@ export function computePlan(d: PlanData) {
   const fg: FgResult[] = d.products.map((product) => {
     const input = ppBy.get(product.id) ?? emptyPlanProduct(product, n);
     const totalStock = input.fg_stock + input.wip + input.line_stock;
-    const net = netting(input.sales.slice(0, n), wd, Array(n).fill(input.safety_days), totalStock);
+    // month 1: stock is as on today, so only the balance to dispatch (schedule - already dispatched) is still demand
+    const gross = input.sales.slice(0, n).map((q, i) => (i ? q : Math.max(0, (q || 0) - (input.dispatched || 0))));
+    const net = netting(gross, wd, Array(n).fill(input.safety_days), totalStock, product.pack_size || 1);
     return { product, input, totalStock, net };
   });
   const fgBy = new Map(fg.map((f) => [f.product.id, f]));
@@ -289,6 +298,16 @@ export function computePlan(d: PlanData) {
       alerts.push({ level: "red", area: "Material", text: `${p.part.code} ${p.part.name}: stock ${p.stock} covers only ${Math.max(0, round((p.stock / p.gross[0]) * wd[0]))} of ${wd[0]} days this month`, href: "mrp" });
     if (sumArr(p.gross) > 0 && !p.part.unit_rate) alerts.push({ level: "amber", area: "Masters", text: `${p.part.code} has demand but no unit rate`, href: "/masters/parts" });
   }
+  const planned = new Set(fg.filter((f) => sumArr(f.net.orders) > 0 || sumArr(f.input.sales.slice(0, n)) > 0).map((f) => f.product.id));
+  const code = new Map(d.products.map((p) => [p.id, p.code]));
+  for (const r of d.bomRevs ?? [])
+    if (r.rev > 0 && planned.has(r.product_id) && d.plan.created_at && r.created_at > d.plan.created_at)
+      alerts.push({ level: "amber", area: "BOM", text: `BOM of ${code.get(r.product_id)} changed on ${r.created_at.slice(0, 10).split("-").reverse().join(".")} (Rev ${r.rev}), after this plan was made: check the MRP`, href: `/masters/products/${r.product_id}` });
+  const noPo = (d.po ?? []).filter((x) => !x.has && planned.has(x.product_id)).map((x) => code.get(x.product_id));
+  if (noPo.length) alerts.push({ level: "amber", area: "PO", text: `${noPo.length} FG${noPo.length > 1 ? "s have" : " has"} customer demand but no customer PO: ${noPo.slice(0, 8).join(", ")}${noPo.length > 8 ? " …" : ""}`, href: "/regular" });
+  for (const x of d.po ?? [])
+    if (x.from != null && x.to != null && planned.has(x.product_id))
+      alerts.push({ level: "amber", area: "PO", text: `Price changed on the latest PO ${x.po_no} for ${x.part} (${code.get(x.product_id)}): ${x.from} → ${x.to}`, href: "/regular" });
   manpower.forEach((m, i) => {
     if (d.plan.available_manpower && m > d.plan.available_manpower)
       alerts.push({ level: "amber", area: "Manpower", text: `${months[i]}: need ${fmt1(m)} operators, available ${d.plan.available_manpower}`, href: "capacity" });
