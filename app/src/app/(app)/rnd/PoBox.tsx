@@ -37,6 +37,7 @@ export function PoBox({ customerId, custPartNo, pos, hasAi, stage }: { customerI
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [all, setAll] = useState(false);
+  const [drag, setDrag] = useState(false);
   const cur = pos[0];
   const prev = pos.find((p) => p.rate != null && p.id !== cur?.id);
 
@@ -110,7 +111,15 @@ export function PoBox({ customerId, custPartNo, pos, hasAi, stage }: { customerI
   const lbl = "space-y-1 text-[11px] font-medium text-slate-600";
   const bad = !!d?.readNo && k(d.readNo) !== k(custPartNo);
   return (
-    <div className="space-y-2 text-xs outline-none" tabIndex={-1} onPaste={onPaste}>
+    <div
+      className={"space-y-2 rounded-lg text-xs outline-none transition " + (drag ? "bg-brand-50 ring-2 ring-brand-400 ring-offset-2" : "")}
+      tabIndex={-1}
+      onPaste={onPaste}
+      onDragOver={(e) => { if (!d && !busy && [...e.dataTransfer.types].includes("Files")) { e.preventDefault(); e.stopPropagation(); setDrag(true); } }}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrag(false); }}
+      onDrop={(e) => { setDrag(false); const f = e.dataTransfer.files[0]; if (f && !d && !busy) { e.preventDefault(); e.stopPropagation(); onFile(f); } }}
+    >
+      {drag && <div className="rounded-lg bg-brand-600 px-3 py-2 text-center font-semibold text-white">Drop the PO here (PDF or screenshot)</div>}
       {cur ? (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className={"chip " + STAGE_CHIP[cur.stage]}>{STAGE_LABEL[cur.stage]}</span>
@@ -131,6 +140,7 @@ export function PoBox({ customerId, custPartNo, pos, hasAi, stage }: { customerI
             <input type="file" className="hidden" accept="application/pdf,.pdf,image/*" disabled={busy} onChange={(ev) => { onFile(ev.target.files?.[0]); ev.target.value = ""; }} />
           </label>
           {!busy && <button type="button" className="btn px-2.5 py-1 text-xs" title="Win+Shift+S to take the screenshot, then click here (or Ctrl+V in this box)" onClick={fromClipboard}>📋 Paste screenshot</button>}
+          {!busy && <span className="text-slate-400">or drag and drop the PO here</span>}
           {pos.length > 0 && <button type="button" className="text-slate-500 hover:underline" onClick={() => setAll(!all)}>{all ? "Hide" : "All POs"} ({pos.length})</button>}
         </div>
       )}
