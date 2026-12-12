@@ -38,6 +38,7 @@ export function EbomUpload({ data, fgs, parts, hasAi, pos, target, label, hint }
   const posOf = (customer_id: string, no: string) => pos.filter((p) => p.customer_id === customer_id && partKey(p.customer_part_no) === partKey(no));
   const poStage = (code: string) => (/^'?RFG/i.test(code.trim()) ? "dev" : "mass") as Po["stage"];
   const [busy, setBusy] = useState("");
+  const [drag, setDrag] = useState(false);
   const [e, setE] = useState<(Ebom & { file: string }) | null>(null);
   // child parts deleted from the uploaded EBOM: code → reason (saved as a record with the EBOM)
   const [gone, setGone] = useState<Record<string, string>>({});
@@ -122,9 +123,15 @@ export function EbomUpload({ data, fgs, parts, hasAi, pos, target, label, hint }
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
+      <div
+        className={"flex flex-wrap items-center gap-2 rounded-lg border-2 border-dashed px-2 py-1.5 transition " + (drag ? "border-brand-500 bg-brand-50" : "border-transparent")}
+        onDragOver={(ev) => { if (!busy && [...ev.dataTransfer.types].includes("Files")) { ev.preventDefault(); ev.stopPropagation(); setDrag(true); } }}
+        onDragLeave={(ev) => { if (!ev.currentTarget.contains(ev.relatedTarget as Node)) setDrag(false); }}
+        onDrop={(ev) => { setDrag(false); const f = ev.dataTransfer.files[0]; if (f && !busy) { ev.preventDefault(); ev.stopPropagation(); onFile(f); } }}
+      >
         <button type="button" className="btn-primary whitespace-nowrap px-3 py-1.5 text-xs" disabled={!!busy} onClick={() => fileRef.current?.click()}>{busy || label}</button>
-        {hint && <span className="text-[11px] text-slate-400">{hint}</span>}
+        {drag ? <span className="text-xs font-semibold text-brand-700">Drop the EBOM here (Excel or PDF)</span> : hint && <span className="text-[11px] text-slate-400">{hint}</span>}
+        {!drag && !busy && <span className="text-[11px] text-slate-400">· or drag and drop the file here</span>}
         <input ref={fileRef} type="file" className="hidden" accept=".xlsx,.xlsm,.pdf,image/*" onChange={(ev) => { onFile(ev.target.files?.[0]); ev.target.value = ""; }} />
       </div>
       {msg && <div className="rounded-lg bg-slate-900 px-3 py-2 text-xs text-white" onClick={() => setMsg("")}>{msg}</div>}
