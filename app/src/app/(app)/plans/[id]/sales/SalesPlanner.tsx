@@ -7,7 +7,7 @@ import { computePlan, emptyPlanProduct, type PlanData, type PlanProduct, type Fg
 
 type Row = PlanProduct & { r: FgResult };
 
-export function SalesPlanner({ data }: { data: PlanData }) {
+export function SalesPlanner({ data, stock }: { data: PlanData; stock: { product_id: string; kind: string; qty: number; as_on: string }[] }) {
   const n = data.plan.working_days.length;
   const initial = useMemo(() => {
     const by = new Map(data.planProducts.map((p) => [p.product_id, p]));
@@ -87,6 +87,21 @@ export function SalesPlanner({ data }: { data: PlanData }) {
         onSave={() => ed.save("plan_products", ({ product_id, sales, safety_days, fg_stock, wip, line_stock }) => ({ plan_id: data.plan.id, product_id, sales, safety_days, fg_stock, wip, line_stock }))}
       >
         <button className="btn" onClick={() => setMail(!mail)}>Paste schedule from mail</button>
+        {stock.length > 0 && (
+          <button
+            className="btn"
+            title="FG and WIP qty from the FG stock page go into the FG and WIP columns (only FGs that have a qty there). Press Save to keep them."
+            onClick={() => {
+              const ch = new Map<string, Partial<PlanProduct>>();
+              for (const s of stock) ch.set(s.product_id, { ...ch.get(s.product_id), [s.kind === "fg" ? "fg_stock" : "wip"]: Number(s.qty) });
+              ed.patch(ch);
+              const last = stock.map((s) => s.as_on).sort().at(-1)!.split("-").reverse().join(".");
+              setNote(`FG and WIP filled from the FG stock page for ${ch.size} FG${ch.size > 1 ? "s" : ""} (latest update ${last}). Press Save to keep them in this plan.`);
+            }}
+          >
+            ⬇ Take FG + WIP from FG stock
+          </button>
+        )}
         <input className="input w-56" placeholder="Search code / description" value={q} onChange={(e) => setQ(e.target.value)} />
         <select className="input" value={cust} onChange={(e) => setCust(e.target.value)}>
           <option value="">All customers</option>
