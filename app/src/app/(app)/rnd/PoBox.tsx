@@ -118,6 +118,7 @@ export function PoBox({ customerId, custPartNo, pos, hasAi, stage }: { customerI
           <b className="tabular-nums text-slate-900">{money(cur.rate, cur.currency)}</b>
           {prev && prev.rate !== cur.rate && <span className="text-slate-400">was {money(prev.rate, prev.currency)}</span>}
           <a className="text-brand-700 underline" href={`/rnd/po/${cur.id}`} target="_blank" rel="noreferrer">View PO</a>
+          <button type="button" className="text-rose-600 hover:underline disabled:opacity-50" disabled={pending} onClick={() => remove(cur)}>🗑 Delete</button>
         </div>
       ) : (
         <div className="text-slate-400">No customer PO yet</div>
