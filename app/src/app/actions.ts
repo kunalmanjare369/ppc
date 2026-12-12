@@ -23,6 +23,7 @@ const KEYS = {
   customer_parts: "customer_id,customer_part_no",
   schedules: "id",
   ship_to_parties: "id",
+  fg_stock: "product_id,kind",
 } as const;
 export type Table = keyof typeof KEYS;
 
