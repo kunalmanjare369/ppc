@@ -275,11 +275,13 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
   const step2 = !!cust;
   const step3 = step2 && !missingLoc;
   const ready = !!t && step3 && !pending;
-  const nextStep = !step1 ? 1 : !step2 ? 2 : !step3 ? 3 : 4;
+  const nextStep = !step1 ? 1 : !step2 ? 3 : !step3 ? 4 : 5; // 2 = the parts list, shown as soon as the mail is read
   // when a step is done, bring the next one into view
   const lastNext = useRef(nextStep);
   useEffect(() => {
-    if (nextStep > lastNext.current) setTimeout(() => document.getElementById(`step-${nextStep}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 120);
+    // just read → the parts list; all set → back to the parts list to check; else the next open step
+    const to = lastNext.current === 1 || nextStep === 5 ? 2 : nextStep;
+    if (nextStep > lastNext.current) setTimeout(() => document.getElementById(`step-${to}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 120);
     lastNext.current = nextStep;
   }, [nextStep]);
   useEffect(() => {
@@ -313,12 +315,12 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
           ))}
         </div>
         <ol className="flex flex-1 flex-wrap items-center gap-1 text-xs">
-          {["Mail or file", "Customer", "Delivery", "Check & confirm"].map((label, i) => {
+          {["Mail or file", t ? `Parts (${t.rows.length})` : "Parts", "Customer", "Delivery"].map((label, i) => {
             const n = i + 1, done = n < nextStep, cur = n === nextStep;
             return (
               <li key={n} className="flex items-center gap-1">
                 {i > 0 && <span className={`h-px w-5 ${done || cur ? "bg-brand-400" : "bg-slate-200"}`} />}
-                <button type="button" disabled={n > nextStep} onClick={() => document.getElementById(`step-${n}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                <button type="button" disabled={n > nextStep || (n === 2 && !t)} onClick={() => document.getElementById(`step-${n}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}
                   className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 ${cur ? "bg-brand-800 font-semibold text-white" : done ? "bg-brand-50 text-brand-800 hover:bg-brand-100" : "text-slate-400"}`}>
                   <span className={`grid h-4 w-4 place-items-center rounded-full text-[10px] ${cur ? "bg-white text-brand-800" : done ? "bg-brand-600 text-white" : "bg-slate-200 text-slate-500"}`}>{done ? "✓" : n}</span>
                   {label}
@@ -444,10 +446,83 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
       </Step>
       </div>
 
+      {t && (
+        <Step n={2} title={`Parts read: ${t.rows.length}${trial ? " (development)" : ""}`}>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="chip bg-slate-100 text-slate-700">{t.rows.length} parts</span>
+            {!cid && <span className="text-xs text-slate-500">Choose the customer (step 3) to link them to our FGs</span>}
+            {cid && <span className="chip bg-brand-50 text-brand-700">{rowInfo.filter((x) => x.state === "linked").length} linked</span>}
+            {cid && rowInfo.some((x) => x.state === "check") && <span className="chip bg-amber-50 text-amber-700">{rowInfo.filter((x) => x.state === "check").length} suggested — check</span>}
+            {cid && newParts > 0 && <span className="chip bg-rose-50 text-rose-700">{newParts} new part{newParts > 1 ? "s" : ""} — not in system</span>}
+            <label className="ml-auto flex items-center gap-2 text-xs text-slate-500">
+              Received on
+              <input type="date" className="input py-1" value={received || meta.sent || today()} onChange={(e) => setReceived(e.target.value)} />
+            </label>
+          </div>
+          {t.warnings.map((w, i) => (
+            <p key={i} className="text-xs text-amber-700">⚠ {w}</p>
+          ))}
+          <div className="max-h-[60vh] overflow-auto rounded-xl border border-slate-200">
+            <table className="w-full text-sm">
+              <thead className="sticky top-0 z-10 bg-slate-50 text-left text-xs text-slate-500">
+                <tr>
+                  <th className="p-2">Their part no.</th>
+                  {plants.length > 1 && <th className="p-2">Plant</th>}
+                  <th className="p-2">Our FG</th>
+                  {t.months.map((m, j) => (
+                    <th key={m} className="whitespace-nowrap p-2 text-right">
+                      {ymLabel(m)}
+                      <div className="font-normal text-[10px] text-slate-400">{trial ? "needed by" : j === 0 ? "firm" : "tentative"}</div>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rowInfo.map(({ r, chosen, state }, i) => (
+                  <tr key={i} className={`border-t border-slate-100 align-top ${cid && state === "new" ? "bg-rose-50/50" : ""}`}>
+                    <td className="p-2">
+                      <div className="font-mono text-xs font-medium">{r.part}</div>
+                      <div className="max-w-56 text-xs text-slate-500">{r.desc}</div>
+                    </td>
+                    {plants.length > 1 && <td className="p-2 text-xs">{r.plant}</td>}
+                    <td className="p-2">
+                      {!cid ? <span className="text-xs text-slate-400">choose the customer to link</span> : <>
+                      <select className="input w-60 py-1 text-xs" value={chosen} onChange={(e) => setPick({ ...pick, [i]: e.target.value })}>
+                        <option value="">— New part, not in system —</option>
+                        {data.products.map((p) => (
+                          <option key={p.id} value={p.id}>{p.code} · {p.name}</option>
+                        ))}
+                      </select>
+                      <div className="mt-1">
+                        {state === "linked" && <span className="chip bg-brand-50 text-brand-700">✓ linked</span>}
+                        {state === "check" && <span className="chip bg-amber-50 text-amber-700">suggested: {fg.get(chosen)?.customer ?? ""} — check</span>}
+                        {state === "new" && <span className="chip bg-rose-100 text-rose-700">NEW — tell R&amp;D to create</span>}
+                      </div>
+                      </>}
+                    </td>
+                    {t.months.map((m, j) => {
+                      const q = r.qty[j];
+                      const before = now.get(locFor(r.plant) + "|" + partKey(r.part) + "|" + ymIso(m));
+                      const d = !trial && q != null && before != null ? q - before : 0;
+                      return (
+                        <td key={m} className={`p-2 text-right tabular-nums ${j === 0 ? "font-semibold" : ""}`}>
+                          {r.cutoff[j] ? <span className="chip bg-slate-100 text-slate-600">Cutoff</span> : q == null ? <span className="text-slate-300">–</span> : fmt(q)}
+                          {d !== 0 && <div className={`text-[10px] ${d > 0 ? "text-brand-700" : "text-rose-600"}`}>{d > 0 ? "+" : ""}{fmt(d)} vs last</div>}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Step>
+      )}
+
       {step1 && (
-        <Step n={2} title="Customer (who gives the PO)" done={step2}
-          summary={fold(2, step2) && <><b className="font-medium text-slate-800">{cust?.name}</b>{autoCust && !custId && <span className="text-brand-700"> · recognised from the mail</span>}</>}
-          onOpen={reopen(2)}>
+        <Step n={3} title="Customer (who gives the PO)" done={step2}
+          summary={fold(3, step2) && <><b className="font-medium text-slate-800">{cust?.name}</b>{autoCust && !custId && <span className="text-brand-700"> · recognised from the mail</span>}</>}
+          onOpen={reopen(3)}>
           <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1">
             {(["existing", "new"] as const).map((m) => (
               <button key={m} onClick={() => setMode(m)} className={`rounded-lg px-4 py-1.5 text-sm ${mode === m ? "bg-white font-medium shadow-sm" : "text-slate-500"}`}>
@@ -457,7 +532,7 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
           </div>
           {mode === "existing" ? (
             <div className="flex flex-wrap items-center gap-3">
-              <select className="input min-w-64" value={cid} onChange={(e) => { setCustId(e.target.value); setPlantLoc({}); setPick({}); setOpen({ ...open, 2: false }); }}>
+              <select className="input min-w-64" value={cid} onChange={(e) => { setCustId(e.target.value); setPlantLoc({}); setPick({}); setOpen({ ...open, 3: false }); }}>
                 <option value="">Choose customer…</option>
                 {data.customers.map((c) => (
                   <option key={c.id} value={c.id}>{c.name}</option>
@@ -465,7 +540,7 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
               </select>
               {autoCust && !custId && <span className="chip bg-brand-50 text-brand-700">Recognised from {meta.domains.find((d) => autoCust.mail_domains?.toLowerCase().includes(d))}</span>}
               <Link href="/customers" className="text-xs text-brand-700 hover:underline">Manage customers</Link>
-              {step2 && open[2] && <button type="button" className="btn-primary" onClick={() => setOpen({ ...open, 2: false })}>Done →</button>}
+              {step2 && open[3] && <button type="button" className="btn-primary" onClick={() => setOpen({ ...open, 3: false })}>Done →</button>}
             </div>
           ) : (
             <div className="flex flex-wrap items-end gap-3">
@@ -484,9 +559,9 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
       )}
 
       {step1 && step2 && (
-        <Step n={3} title="Delivery location and dispatch to" done={step3}
-          summary={fold(3, step3) && plants.map((p) => { const l = locs.find((x) => x.id === locFor(p)); const sh = shipFor(p); return l ? `${locationName(l)} → ${sh === "__self" ? cust?.name + " itself" : data.shipTos.find((x) => x.id === sh)?.company ?? ""}` : ""; }).filter(Boolean).join(" · ")}
-          onOpen={reopen(3)}>
+        <Step n={4} title="Delivery location and dispatch to" done={step3}
+          summary={fold(4, step3) && plants.map((p) => { const l = locs.find((x) => x.id === locFor(p)); const sh = shipFor(p); return l ? `${locationName(l)} → ${sh === "__self" ? cust?.name + " itself" : data.shipTos.find((x) => x.id === sh)?.company ?? ""}` : ""; }).filter(Boolean).join(" · ")}
+          onOpen={reopen(4)}>
           {plants.map((p) => {
             const id = locFor(p);
             const l = locs.find((x) => x.id === id);
@@ -542,90 +617,21 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
               </div>
             );
           })}
-          {step3 && open[3] && <button type="button" className="btn-primary" onClick={() => setOpen({ ...open, 3: false })}>Done →</button>}
+          {step3 && open[4] && <button type="button" className="btn-primary" onClick={() => setOpen({ ...open, 4: false })}>Done →</button>}
           {!locs.length && !newLoc && (
             <button className="btn" onClick={() => { setPlantLoc({ ...plantLoc, [plants[0]]: "__new" }); setNewLoc({ ...blankLoc(), plant: plants[0] }); }}>+ Add first location for {cust?.name}</button>
           )}
         </Step>
       )}
 
-      {t && step3 && (
-        <Step n={4} title={trial ? "Check and confirm (development)" : "Check and confirm"}>
-          <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="chip bg-slate-100 text-slate-700">{t.rows.length} parts</span>
-            <span className="chip bg-brand-50 text-brand-700">{rowInfo.filter((x) => x.state === "linked").length} linked</span>
-            {rowInfo.some((x) => x.state === "check") && <span className="chip bg-amber-50 text-amber-700">{rowInfo.filter((x) => x.state === "check").length} suggested — check</span>}
-            {newParts > 0 && <span className="chip bg-rose-50 text-rose-700">{newParts} new part{newParts > 1 ? "s" : ""} — not in system</span>}
-            <label className="ml-auto flex items-center gap-2 text-xs text-slate-500">
-              Received on
-              <input type="date" className="input py-1" value={received || meta.sent || today()} onChange={(e) => setReceived(e.target.value)} />
-            </label>
-          </div>
-          {t.warnings.map((w, i) => (
-            <p key={i} className="text-xs text-amber-700">⚠ {w}</p>
-          ))}
-          <div className="max-h-[60vh] overflow-auto rounded-xl border border-slate-200">
-            <table className="w-full text-sm">
-              <thead className="sticky top-0 z-10 bg-slate-50 text-left text-xs text-slate-500">
-                <tr>
-                  <th className="p-2">Their part no.</th>
-                  {plants.length > 1 && <th className="p-2">Plant</th>}
-                  <th className="p-2">Our FG</th>
-                  {t.months.map((m, j) => (
-                    <th key={m} className="whitespace-nowrap p-2 text-right">
-                      {ymLabel(m)}
-                      <div className="font-normal text-[10px] text-slate-400">{trial ? "needed by" : j === 0 ? "firm" : "tentative"}</div>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {rowInfo.map(({ r, chosen, state }, i) => (
-                  <tr key={i} className={`border-t border-slate-100 align-top ${state === "new" ? "bg-rose-50/50" : ""}`}>
-                    <td className="p-2">
-                      <div className="font-mono text-xs font-medium">{r.part}</div>
-                      <div className="max-w-56 text-xs text-slate-500">{r.desc}</div>
-                    </td>
-                    {plants.length > 1 && <td className="p-2 text-xs">{r.plant}</td>}
-                    <td className="p-2">
-                      <select className="input w-60 py-1 text-xs" value={chosen} onChange={(e) => setPick({ ...pick, [i]: e.target.value })}>
-                        <option value="">— New part, not in system —</option>
-                        {data.products.map((p) => (
-                          <option key={p.id} value={p.id}>{p.code} · {p.name}</option>
-                        ))}
-                      </select>
-                      <div className="mt-1">
-                        {state === "linked" && <span className="chip bg-brand-50 text-brand-700">✓ linked</span>}
-                        {state === "check" && <span className="chip bg-amber-50 text-amber-700">suggested: {fg.get(chosen)?.customer ?? ""} — check</span>}
-                        {state === "new" && <span className="chip bg-rose-100 text-rose-700">NEW — tell R&amp;D to create</span>}
-                      </div>
-                    </td>
-                    {t.months.map((m, j) => {
-                      const q = r.qty[j];
-                      const before = now.get(locFor(r.plant) + "|" + partKey(r.part) + "|" + ymIso(m));
-                      const d = !trial && q != null && before != null ? q - before : 0;
-                      return (
-                        <td key={m} className={`p-2 text-right tabular-nums ${j === 0 ? "font-semibold" : ""}`}>
-                          {r.cutoff[j] ? <span className="chip bg-slate-100 text-slate-600">Cutoff</span> : q == null ? <span className="text-slate-300">–</span> : fmt(q)}
-                          {d !== 0 && <div className={`text-[10px] ${d > 0 ? "text-brand-700" : "text-rose-600"}`}>{d > 0 ? "+" : ""}{fmt(d)} vs last</div>}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Step>
-      )}
 
       {/* always on screen: what to do next, and Confirm when everything is set */}
       <div className="sticky bottom-3 z-30 flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white/95 px-4 py-3 shadow-xl backdrop-blur">
-        {nextStep < 4 ? (
+        {nextStep < 5 ? (
           <>
             <span className="grid h-7 w-7 place-items-center rounded-full bg-brand-800 text-sm font-semibold text-white">{nextStep}</span>
             <span className="text-sm text-slate-700">
-              {busy ? "Reading… wait a moment" : nextStep === 1 ? "Start: paste the mail, paste a screenshot, or drop a file anywhere in step 1" : nextStep === 2 ? "Next: choose the customer" : "Next: choose where it is delivered (and dispatch to)"}
+              {busy ? "Reading… wait a moment" : nextStep === 1 ? "Start: paste the mail, paste a screenshot, or drop a file anywhere in step 1" : nextStep === 3 ? `${t!.rows.length} parts read. Next: choose the customer` : "Next: choose where it is delivered (and dispatch to)"}
             </span>
             {nextStep > 1 && <button type="button" className="ml-auto text-sm font-medium text-brand-700 hover:underline" onClick={() => document.getElementById(`step-${nextStep}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}>Go to step {nextStep} ↓</button>}
           </>
