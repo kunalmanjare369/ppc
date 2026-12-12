@@ -48,12 +48,28 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
   const locById = new Map(data.locations.map((l) => [l.id, l]));
   const demand = useMemo(() => latestDemand(data.schedules, data.lines), [data.schedules, data.lines]);
   const allNew = useMemo(() => {
-    const m = new Map<string, { customer_id: string; part: string; desc: string; where: Set<string>; need: Map<number, number> }>();
+    const m = new Map<string, { customer_id: string; part: string; desc: string; where: Set<string>; need: Map<number, number>; dev?: boolean }>();
+    // development (trial) schedules are kept out of the regular demand: their new parts come here too
+    const devSched = new Map(data.schedules.filter((x) => x.kind === "trial").map((x) => [x.id, x.customer_id]));
+    for (const l of data.lines) {
+      const customer_id = devSched.get(l.schedule_id);
+      if (!customer_id) continue;
+      const k = customer_id + "|" + partKey(l.customer_part_no);
+      const ln = linkRow.get(k);
+      if (ln?.product_id || ln?.rnd_sent_on) continue;
+      const x = m.get(k) ?? { customer_id, part: l.customer_part_no, desc: l.description ?? "", where: new Set<string>(), need: new Map<number, number>(), dev: true };
+      const loc = locById.get(l.location_id);
+      if (loc) x.where.add(locationName(loc));
+      x.need.set(ymOf(l.month), (x.need.get(ymOf(l.month)) ?? 0) + l.qty);
+      x.desc ||= l.description ?? "";
+      m.set(k, x);
+    }
     for (const d of demand) {
       const k = d.customer_id + "|" + partKey(d.part);
       const l = linkRow.get(k);
       if (l?.product_id || l?.rnd_sent_on) continue;
       const x = m.get(k) ?? { customer_id: d.customer_id, part: d.part, desc: d.desc, where: new Set<string>(), need: new Map<number, number>() };
+      x.dev = false; // in a regular schedule too
       const loc = locById.get(d.location_id);
       if (loc) x.where.add(locationName(loc));
       d.cells.forEach((c, iso) => x.need.set(ymOf(iso), (x.need.get(ymOf(iso)) ?? 0) + c.qty));
@@ -62,7 +78,7 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
     }
     return [...m.values()];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [demand, data.links, data.locations]);
+  }, [demand, data.links, data.locations, data.schedules, data.lines]);
   const newParts = allNew.filter((n) => !cf || n.customer_id === cf).sort((a, b) => byCust(a.customer_id, b.customer_id) || a.part.localeCompare(b.part));
   const firstNeed = (n: (typeof allNew)[number]) => [...n.need].filter(([m, q]) => m >= nowM && q > 0).sort((a, b) => a[0] - b[0])[0];
 
@@ -256,6 +272,7 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="whitespace-nowrap rounded-lg bg-rose-50 px-2 py-1 font-mono text-sm font-semibold text-rose-700 ring-1 ring-rose-200">{n.part}</span>
                         <span className="text-sm font-medium text-slate-800">{custName.get(n.customer_id)}</span>
+                        {n.dev && <span className="chip bg-amber-100 text-amber-800">Development</span>}
                       </div>
                       <div className="mt-1.5 text-sm text-slate-700">{n.desc || <span className="text-slate-400">No description in the mail</span>}</div>
                       <div className="mt-1 text-xs text-slate-500">
