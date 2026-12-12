@@ -19,6 +19,7 @@ export function FgStockView({ products, stock }: { products: P[]; stock: Row[] }
   const [edit, setEdit] = useState<Record<string, string>>({}); // product_id → typed qty
   const [paste, setPaste] = useState<string | null>(null);
   const [msg, setMsg] = useState("");
+  const [drag, setDrag] = useState(false);
 
   const have = new Map(stock.filter((s) => s.kind === kind).map((s) => [s.product_id, s]));
   const byCode = new Map(products.map((p) => [key(p.code), p]));
@@ -32,6 +33,33 @@ export function FgStockView({ products, stock }: { products: P[]; stock: Row[] }
       setMsg(r.ok ? done : "Error: " + r.error);
       if (r.ok) { setEdit({}); setPaste(null); router.refresh(); }
     });
+
+  // the assembly manager's Excel / CSV dropped in: each row with one of our FG codes → "code <tab> qty" (last number in the row)
+  const onFile = async (f: File) => {
+    setMsg("");
+    let rows: unknown[][] = [];
+    try {
+      if (/\.(xlsx|xlsm)$/i.test(f.name)) {
+        const [{ default: ExcelJS }, { sheetToRows }] = await Promise.all([import("exceljs"), import("@/lib/excel-import")]);
+        const wb = new ExcelJS.Workbook();
+        await wb.xlsx.load(await f.arrayBuffer());
+        rows = wb.worksheets.flatMap((ws) => sheetToRows(ws));
+      } else if (/\.(csv|txt)$/i.test(f.name)) {
+        const { parseCsv } = await import("@/lib/stock-file");
+        rows = parseCsv(await f.text());
+      } else return setMsg("Drop the stock list as Excel (.xlsx) or CSV.");
+    } catch (e) {
+      return setMsg("Could not read " + f.name + ": " + String(e));
+    }
+    const out = rows.flatMap((r) => {
+      const code = r.map((c) => String(c ?? "").trim()).find((c) => byCode.has(key(c)));
+      const qty = r.map((c) => (typeof c === "number" ? c : Number(String(c ?? "").replace(/,/g, "").trim()))).filter((n, i) => String(r[i] ?? "").trim() !== "" && Number.isFinite(n)).at(-1);
+      return code && qty != null ? [`${code}\t${qty}`] : [];
+    });
+    if (!out.length) return setMsg(`No FG code of ours found in ${f.name}.`);
+    setPaste(out.join("\n"));
+    setMsg(`Read ${out.length} FG${out.length > 1 ? "s" : ""} from ${f.name}: check them below, then Save.`);
+  };
 
   const changed = Object.entries(edit).filter(([id, v]) => v.trim() !== "" && Number(v) !== Number(have.get(id)?.qty ?? NaN));
   const bad = changed.filter(([, v]) => !(Number(v) >= 0));
@@ -54,12 +82,19 @@ export function FgStockView({ products, stock }: { products: P[]; stock: Row[] }
         <span className="ml-2 text-sm text-slate-500">{label}: <b className="text-slate-900">{fmt(total)}</b> pcs in {have.size} FG{have.size === 1 ? "" : "s"}</span>
       </div>
 
-      <div className="card space-y-3 p-4">
+      <div
+        className={"card space-y-3 p-4 transition " + (drag ? "ring-4 ring-brand-400" : "")}
+        onDragOver={(e) => { if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); setDrag(true); } }}
+        onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrag(false); }}
+        onDrop={(e) => { setDrag(false); const f = e.dataTransfer.files[0]; if (f) { e.preventDefault(); onFile(f); } }}
+      >
+        {drag && <div className="rounded-lg bg-brand-600 px-3 py-2 text-center text-sm font-semibold text-white">Drop the {label} Excel / CSV here</div>}
         <div className="flex flex-wrap items-end gap-3">
           <label className="space-y-1 text-xs font-medium text-slate-600">Search
             <input className="input block w-72" placeholder="FG code, name, customer…" value={q} onChange={(e) => setQ(e.target.value)} />
           </label>
           <button type="button" className="btn" onClick={() => setPaste(paste === null ? "" : null)}>📋 Paste from Excel</button>
+          <span className="self-center text-xs text-slate-400">or drag and drop the Excel / CSV here</span>
           {changed.length > 0 && (
             <button type="button" className="btn-primary" disabled={pending || bad.length > 0}
               onClick={() => save(changed.map(([product_id, v]) => ({ product_id, qty: Number(v) })), `Saved ${label} for ${changed.length} FG${changed.length > 1 ? "s" : ""}.`)}>
@@ -72,7 +107,7 @@ export function FgStockView({ products, stock }: { products: P[]; stock: Row[] }
 
         {paste !== null && (
           <div className="space-y-2 rounded-xl bg-slate-50 p-3">
-            <div className="text-xs text-slate-600">Copy two columns from Excel, <b>FG code</b> and <b>{kind === "fg" ? "FG qty" : "WIP qty"}</b>, and paste here. FGs not in the list keep their qty.</div>
+            <div className="text-xs text-slate-600"><b>Drag and drop the Excel / CSV file here</b>, or copy two columns from Excel, <b>FG code</b> and <b>{kind === "fg" ? "FG qty" : "WIP qty"}</b>, and paste here. FGs not in the list keep their qty.</div>
             <textarea className="input h-32 w-full font-mono text-xs" value={paste} onChange={(e) => setPaste(e.target.value)} placeholder={"FG-TM-E2TV11044\t1200\nFG-TM-E2TV19089\t850"} />
             {pasted.length > 0 && (
               <div className="text-xs">
