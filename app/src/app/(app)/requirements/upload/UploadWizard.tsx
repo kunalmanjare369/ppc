@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { saveRows } from "@/app/actions";
@@ -26,11 +26,20 @@ function htmlGrids(html: string): string[][][] {
     .map((t) => [...t.rows].map((r) => [...r.cells].flatMap((c) => [c.textContent ?? "", ...Array(Math.max(0, c.colSpan - 1)).fill("")])));
 }
 
-function Step({ n, title, children, done }: { n: number; title: string; children: React.ReactNode; done?: boolean }) {
+function Step({ n, title, children, done, summary, onOpen }: { n: number; title: string; children: React.ReactNode; done?: boolean; summary?: React.ReactNode; onOpen?: () => void }) {
+  if (done && summary)
+    return (
+      <div id={`step-${n}`} className="card flex scroll-mt-4 flex-wrap items-center gap-3 py-3">
+        <span className="grid h-7 w-7 place-items-center rounded-full bg-brand-600 text-sm font-semibold text-white">✓</span>
+        <span className="text-sm font-semibold text-slate-900">{title}</span>
+        <span className="min-w-0 flex-1 truncate text-sm text-slate-600">{summary}</span>
+        {onOpen && <button type="button" className="text-sm font-medium text-brand-700 hover:underline" onClick={onOpen}>Change</button>}
+      </div>
+    );
   return (
-    <div className="card space-y-3">
+    <div id={`step-${n}`} className="card scroll-mt-4 space-y-3">
       <div className="flex items-center gap-3">
-        <span className={`grid h-7 w-7 place-items-center rounded-full text-sm font-semibold ${done ? "bg-brand-600 text-white" : "bg-slate-100 text-slate-600"}`}>{done ? "✓" : n}</span>
+        <span className={`grid h-7 w-7 place-items-center rounded-full text-sm font-semibold ${done ? "bg-brand-600 text-white" : "bg-brand-800 text-white ring-4 ring-brand-100"}`}>{done ? "✓" : n}</span>
         <h2 className="font-semibold text-slate-900">{title}</h2>
       </div>
       {children}
@@ -57,6 +66,14 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
   // null = automatic: Development when none of the parts is in our system, else Regular
   const [kindPick, setKind] = useState<"schedule" | "trial" | null>(initialKind === "trial" ? "trial" : null);
   const [drag, setDrag] = useState(false);
+  const [open, setOpen] = useState<Record<number, boolean>>({}); // done steps the user opened again
+  const [secs, setSecs] = useState(0);
+  useEffect(() => {
+    if (!busy) return;
+    const t0 = Date.now();
+    const id = setInterval(() => setSecs(Math.round((Date.now() - t0) / 1000)), 500);
+    return () => { clearInterval(id); setSecs(0); };
+  }, [busy]);
   const [shipPick, setShipPick] = useState<Record<string, string>>({}); // plant -> ship_to id, "__self" or "__new"
   const [newShip, setNewShip] = useState({ company: "", address: "", gstin: "" });
   const [trialRows, setTrialRows] = useState<TrialRow[] | null>(null); // null = taken from the mail
@@ -165,6 +182,7 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
   };
   const onFile = async (f: File | undefined) => {
     if (!f) return;
+    setOpen({});
     setErr("");
     setFound(null);
     setPick({});
@@ -186,7 +204,7 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
         if (!hasAi) return setErr("Reading screenshots needs the Gemini key on the server. Paste the mail text instead.");
         if (f.type.startsWith("image/")) f = await shrink(f);
         if (f.size > 3.8e6) return setErr("File is over 3.8 MB. Crop the screenshot to the table and try again.");
-        setBusy("Reading the screenshot with AI… (10-20 s)");
+        setBusy("Reading the screenshot with AI");
         const fd = new FormData();
         fd.append("file", f);
         const r = await readScreenshot(fd);
@@ -256,28 +274,59 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
   const step1 = !!t;
   const step2 = !!cust;
   const step3 = step2 && !missingLoc;
+  const ready = !!t && step3 && !pending;
+  const nextStep = !step1 ? 1 : !step2 ? 2 : !step3 ? 3 : 4;
+  // when a step is done, bring the next one into view
+  const lastNext = useRef(nextStep);
+  useEffect(() => {
+    if (nextStep > lastNext.current) setTimeout(() => document.getElementById(`step-${nextStep}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 120);
+    lastNext.current = nextStep;
+  }, [nextStep]);
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && ready) { e.preventDefault(); confirmSave(); } };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  });
+  const linkedN = rowInfo.filter((x) => x.state === "linked").length;
+  const goesTo = trial || (rowInfo.length > 0 && rowInfo.every((x) => x.state === "new")) ? "R&D new parts" : "Regular parts";
+  const fold = (n: number, done: boolean) => done && !open[n];
+  const reopen = (n: number) => () => { setOpen({ ...open, [n]: true }); setTimeout(() => document.getElementById(`step-${n}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); };
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-2">
-        {([
-          ["schedule", "Regular schedule", "Customer's monthly requirement and forecast. Goes into totals and the plan."],
-          ["trial", "Development", "New parts not in our system yet (trial / development). They go to R&D new parts; kept apart from the plan."],
-        ] as const).map(([k, title, sub]) => (
-          <button
-            key={k}
-            onClick={() => { setKind(k); setTrialRows(null); setPick({}); }}
-            className={`rounded-2xl border-2 p-4 text-left transition ${kind === k ? (k === "trial" ? "border-amber-400 bg-amber-50" : "border-brand-600 bg-brand-50") : "border-slate-200 bg-white hover:border-slate-300"}`}
-          >
-            <div className="flex items-center gap-2">
-              <span className={`grid h-5 w-5 place-items-center rounded-full border-2 ${kind === k ? (k === "trial" ? "border-amber-500 bg-amber-500" : "border-brand-700 bg-brand-700") : "border-slate-300"}`}>{kind === k && <span className="h-1.5 w-1.5 rounded-full bg-white" />}</span>
-              <span className="font-semibold text-slate-900">{title}</span>
-              {k === "trial" && <span className="chip bg-amber-100 text-amber-800">DEV</span>}
-              {k === kind && !kindPick && allNew && <span className="chip bg-sky-100 text-sky-800">auto</span>}
-            </div>
-            <p className="mt-1 pl-7 text-xs text-slate-600">{sub}</p>
-          </button>
-        ))}
+      <div className="card flex flex-wrap items-center gap-x-6 gap-y-3 py-3">
+        <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1">
+          {([
+            ["schedule", "Regular schedule", "Customer's monthly requirement and forecast. Goes into totals, the plan and Regular parts."],
+            ["trial", "Development", "New parts not in our system yet (trial / development). They go to R&D new parts; kept apart from the plan."],
+          ] as const).map(([k, label, tip]) => (
+            <button
+              key={k}
+              type="button"
+              title={tip}
+              onClick={() => { setKind(k); setTrialRows(null); setPick({}); }}
+              className={`flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-sm font-medium transition ${kind === k ? (k === "trial" ? "bg-amber-500 text-white shadow-sm" : "bg-brand-800 text-white shadow-sm") : "text-slate-600 hover:text-slate-900"}`}
+            >
+              {label}
+              {k === kind && !kindPick && allNew && <span className="rounded bg-white/25 px-1 text-[10px] uppercase">auto</span>}
+            </button>
+          ))}
+        </div>
+        <ol className="flex flex-1 flex-wrap items-center gap-1 text-xs">
+          {["Mail or file", "Customer", "Delivery", "Check & confirm"].map((label, i) => {
+            const n = i + 1, done = n < nextStep, cur = n === nextStep;
+            return (
+              <li key={n} className="flex items-center gap-1">
+                {i > 0 && <span className={`h-px w-5 ${done || cur ? "bg-brand-400" : "bg-slate-200"}`} />}
+                <button type="button" disabled={n > nextStep} onClick={() => document.getElementById(`step-${n}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                  className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 ${cur ? "bg-brand-800 font-semibold text-white" : done ? "bg-brand-50 text-brand-800 hover:bg-brand-100" : "text-slate-400"}`}>
+                  <span className={`grid h-4 w-4 place-items-center rounded-full text-[10px] ${cur ? "bg-white text-brand-800" : done ? "bg-brand-600 text-white" : "bg-slate-200 text-slate-500"}`}>{done ? "✓" : n}</span>
+                  {label}
+                </button>
+              </li>
+            );
+          })}
+        </ol>
       </div>
 
       {!kindPick && allNew && (
@@ -293,10 +342,40 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
         onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrag(false); }}
         onDrop={(e) => { const f = e.dataTransfer.files[0]; setDrag(false); if (f) { e.preventDefault(); onFile(f); } }}
       >
-      <Step n={1} title={trial ? "Paste the development mail, or type the new parts" : "Paste the mail or upload the file"} done={step1}>
+      <Step n={1} title={trial ? "Paste the development mail, or type the new parts" : "Paste the mail or upload the file"} done={step1}
+        summary={!trial && fold(1, step1) && t && <>{t.rows.length} part{t.rows.length > 1 ? "s" : ""} · {ymLabel(t.months[0])}–{ymLabel(t.months[t.months.length - 1])}{meta.subject && <> · <b className="font-medium text-slate-700">{meta.subject}</b></>}{meta.domains[0] && <> · from {meta.domains[0]}</>}</>}
+        onOpen={reopen(1)}>
+        {!text && !busy && (
+          <div className="grid gap-3 rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50/60 p-6 text-center sm:grid-cols-3">
+            <div className="space-y-1 rounded-xl bg-white p-4 shadow-sm">
+              <div className="text-2xl">✉️</div>
+              <div className="text-sm font-semibold text-slate-800">Paste the mail</div>
+              <div className="text-xs text-slate-500">In the mail: Ctrl+A, Ctrl+C. Here: click the box below, Ctrl+V</div>
+            </div>
+            <button type="button" disabled={!hasAi} onClick={fromClipboard} className="space-y-1 rounded-xl bg-white p-4 shadow-sm transition hover:ring-2 hover:ring-brand-300 disabled:opacity-50">
+              <div className="text-2xl">📋</div>
+              <div className="text-sm font-semibold text-slate-800">Paste a screenshot</div>
+              <div className="text-xs text-slate-500">Win+Shift+S on the table, then click here</div>
+            </button>
+            <label className="cursor-pointer space-y-1 rounded-xl bg-white p-4 shadow-sm transition hover:ring-2 hover:ring-brand-300">
+              <div className="text-2xl">📂</div>
+              <div className="text-sm font-semibold text-slate-800">Drop or choose a file</div>
+              <div className="text-xs text-slate-500">Excel · CSV · PDF · photo</div>
+              <input type="file" className="hidden" accept=".xlsx,.xlsm,.csv,.txt,.eml,image/*,application/pdf" onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ""; }} />
+            </label>
+          </div>
+        )}
+        {busy && (
+          <div className="flex items-center gap-3 rounded-2xl bg-brand-50 px-4 py-4 text-sm text-brand-800">
+            <span className="h-5 w-5 animate-spin rounded-full border-2 border-brand-300 border-t-brand-700" />
+            <span className="font-medium">{busy}…</span>
+            {secs > 0 && <span className="tabular-nums text-brand-600">{secs} s</span>}
+            {busy.includes("AI") && <span className="text-xs text-brand-600">usually 20–60 s; pasting the mail text is instant</span>}
+          </div>
+        )}
         <textarea
-          className="input h-40 w-full font-mono text-xs"
-          placeholder={"Open the customer's mail, select all (Ctrl+A), copy (Ctrl+C) and paste here (Ctrl+V). A screenshot (Win+Shift+S) can be pasted here too.\nThe whole thread is fine: the latest table is read first."}
+          className={`input w-full font-mono text-xs ${text ? "h-40" : "h-16"}`}
+          placeholder={text ? "" : "Click here and press Ctrl+V: the mail text, or a screenshot. The whole thread is fine: the latest table is read first."}
           value={text}
           onPaste={onPaste}
           onChange={(e) => {
@@ -304,7 +383,7 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
             if (!e.target.value) setFound(null);
           }}
         />
-        <div className="flex flex-wrap items-center gap-2">
+        {(text || found) && <div className="flex flex-wrap items-center gap-2">
           <label className="btn cursor-pointer">
             Upload file
             <input type="file" className="hidden" accept=".xlsx,.xlsm,.csv,.txt,.eml,image/*,application/pdf" onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ""; }} />
@@ -312,9 +391,8 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
           {drag && <span className="rounded-lg bg-brand-50 px-3 py-1.5 text-sm font-semibold text-brand-700">Drop the file or screenshot here</span>}
           {hasAi && <button type="button" className="btn" disabled={!!busy} title="Win+Shift+S, select the schedule table, then click here (or Ctrl+V in the box)" onClick={fromClipboard}>📋 Paste screenshot</button>}
           <span className="text-xs text-slate-500">or drag and drop it here · Excel · CSV · text · {hasAi ? "screenshot / photo / PDF (read by AI)" : "screenshots need the AI key"}</span>
-          {(text || found) && <button className="ml-auto text-xs text-slate-500 hover:underline" onClick={() => { setText(""); setFound(null); setErr(""); setPick({}); setTrialRows(null); }}>Clear</button>}
-        </div>
-        {busy && <p className="text-sm text-brand-700">{busy}</p>}
+          <button className="ml-auto text-xs text-slate-500 hover:underline" onClick={() => { setText(""); setFound(null); setErr(""); setPick({}); setTrialRows(null); setOpen({}); }}>Clear</button>
+        </div>}
         {err && <p className="text-sm text-red-600">{err}</p>}
         {!trial && text.trim() && !busy && !t && !err && <p className="text-sm text-amber-700">No schedule table found yet. It needs a part-number column (Part No / Item Code) and month columns (Dec&apos;26, Jan-27…).</p>}
         {tables.length > 1 && (
@@ -355,6 +433,7 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
             <button className="btn py-1.5 text-xs" onClick={() => setTrialRows([...trialList, { part: "", desc: "", qty: "", month: ymIso(ymOf(today())).slice(0, 7) }])}>+ Add part</button>
           </div>
         )}
+        {step1 && !trial && <button type="button" className="btn-primary" onClick={() => { setOpen({ ...open, 1: false }); }}>Done: {t!.rows.length} part{t!.rows.length > 1 ? "s" : ""} read →</button>}
         {(meta.subject || meta.domains.length > 0) && (
           <p className="text-xs text-slate-500">
             {meta.subject && <>Subject: <b className="text-slate-700">{meta.subject}</b> · </>}
@@ -366,7 +445,9 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
       </div>
 
       {step1 && (
-        <Step n={2} title="Customer (who gives the PO)" done={step2}>
+        <Step n={2} title="Customer (who gives the PO)" done={step2}
+          summary={fold(2, step2) && <><b className="font-medium text-slate-800">{cust?.name}</b>{autoCust && !custId && <span className="text-brand-700"> · recognised from the mail</span>}</>}
+          onOpen={reopen(2)}>
           <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1">
             {(["existing", "new"] as const).map((m) => (
               <button key={m} onClick={() => setMode(m)} className={`rounded-lg px-4 py-1.5 text-sm ${mode === m ? "bg-white font-medium shadow-sm" : "text-slate-500"}`}>
@@ -376,7 +457,7 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
           </div>
           {mode === "existing" ? (
             <div className="flex flex-wrap items-center gap-3">
-              <select className="input min-w-64" value={cid} onChange={(e) => { setCustId(e.target.value); setPlantLoc({}); setPick({}); }}>
+              <select className="input min-w-64" value={cid} onChange={(e) => { setCustId(e.target.value); setPlantLoc({}); setPick({}); setOpen({ ...open, 2: false }); }}>
                 <option value="">Choose customer…</option>
                 {data.customers.map((c) => (
                   <option key={c.id} value={c.id}>{c.name}</option>
@@ -384,6 +465,7 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
               </select>
               {autoCust && !custId && <span className="chip bg-brand-50 text-brand-700">Recognised from {meta.domains.find((d) => autoCust.mail_domains?.toLowerCase().includes(d))}</span>}
               <Link href="/customers" className="text-xs text-brand-700 hover:underline">Manage customers</Link>
+              {step2 && open[2] && <button type="button" className="btn-primary" onClick={() => setOpen({ ...open, 2: false })}>Done →</button>}
             </div>
           ) : (
             <div className="flex flex-wrap items-end gap-3">
@@ -402,7 +484,9 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
       )}
 
       {step1 && step2 && (
-        <Step n={3} title="Delivery location and dispatch to" done={step3}>
+        <Step n={3} title="Delivery location and dispatch to" done={step3}
+          summary={fold(3, step3) && plants.map((p) => { const l = locs.find((x) => x.id === locFor(p)); const sh = shipFor(p); return l ? `${locationName(l)} → ${sh === "__self" ? cust?.name + " itself" : data.shipTos.find((x) => x.id === sh)?.company ?? ""}` : ""; }).filter(Boolean).join(" · ")}
+          onOpen={reopen(3)}>
           {plants.map((p) => {
             const id = locFor(p);
             const l = locs.find((x) => x.id === id);
@@ -458,6 +542,7 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
               </div>
             );
           })}
+          {step3 && open[3] && <button type="button" className="btn-primary" onClick={() => setOpen({ ...open, 3: false })}>Done →</button>}
           {!locs.length && !newLoc && (
             <button className="btn" onClick={() => { setPlantLoc({ ...plantLoc, [plants[0]]: "__new" }); setNewLoc({ ...blankLoc(), plant: plants[0] }); }}>+ Add first location for {cust?.name}</button>
           )}
@@ -531,15 +616,35 @@ export function UploadWizard({ data, hasAi, initialCustomer = "", initialKind = 
               </tbody>
             </table>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <button className="btn-primary" disabled={pending} onClick={confirmSave}>{pending ? "Saving…" : trial ? "Confirm and send to R&D new parts" : "Confirm and save (goes to Regular parts)"}</button>
-            <span className="text-xs text-slate-500">
-              {cust?.name} → {plants.map((p) => locs.find((l) => l.id === locFor(p))).filter(Boolean).map((l) => locationName(l!)).join(", ")}
-            </span>
-            {msg && <span className="text-sm text-red-600">{msg}</span>}
-          </div>
         </Step>
       )}
+
+      {/* always on screen: what to do next, and Confirm when everything is set */}
+      <div className="sticky bottom-3 z-30 flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white/95 px-4 py-3 shadow-xl backdrop-blur">
+        {nextStep < 4 ? (
+          <>
+            <span className="grid h-7 w-7 place-items-center rounded-full bg-brand-800 text-sm font-semibold text-white">{nextStep}</span>
+            <span className="text-sm text-slate-700">
+              {busy ? "Reading… wait a moment" : nextStep === 1 ? "Start: paste the mail, paste a screenshot, or drop a file anywhere in step 1" : nextStep === 2 ? "Next: choose the customer" : "Next: choose where it is delivered (and dispatch to)"}
+            </span>
+            {nextStep > 1 && <button type="button" className="ml-auto text-sm font-medium text-brand-700 hover:underline" onClick={() => document.getElementById(`step-${nextStep}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}>Go to step {nextStep} ↓</button>}
+          </>
+        ) : (
+          <>
+            <span className="chip bg-slate-100 text-slate-700">{t!.rows.length} parts</span>
+            {linkedN > 0 && <span className="chip bg-brand-50 text-brand-700">{linkedN} linked</span>}
+            {newParts > 0 && <span className="chip bg-rose-50 text-rose-700">{newParts} new</span>}
+            <span className="text-sm text-slate-600">{cust?.name} → goes to <b className="text-slate-900">{goesTo}</b></span>
+            {msg && <span className="text-sm text-red-600">{msg}</span>}
+            <span className="ml-auto flex items-center gap-3">
+              <span className="hidden text-xs text-slate-400 lg:inline">Ctrl+Enter</span>
+              <button className={"whitespace-nowrap " + (trial ? "btn-primary bg-amber-600 hover:bg-amber-700" : "btn-primary")} disabled={!ready} onClick={confirmSave}>
+                {pending ? "Saving…" : trial ? "Confirm and send to R&D →" : "Confirm and save →"}
+              </button>
+            </span>
+          </>
+        )}
+      </div>
     </div>
   );
 }
