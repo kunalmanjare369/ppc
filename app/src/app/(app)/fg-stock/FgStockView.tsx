@@ -16,6 +16,7 @@ export type Remark = { code: string; remark: string; updated_at: string; kind: "
 type Line = { code: string; our: P | null; qty: number; loc: string; how: "same" | "move" | "rfg" };
 type Read = { file: string; col: string | null; lines: Line[] };
 const BAD_LOC = /reject|scrap|block/i;
+const TRANSIT = "In transit";
 
 const inr = (n: number) => "₹" + Math.round(n).toLocaleString("en-IN");
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
@@ -121,6 +122,8 @@ export function FgStockView({ products, stock, remarks, poRate = {}, monthly = f
     const head = h >= 0 ? rows[h].map(txt) : [];
     const m = h >= 0 ? guessMapping(rows[h] as never) : {};
     const locCol = [/descr.*stor|stor.*desc/i, /storage\s*loc|^sloc$/i].map((re) => head.findIndex((x) => re.test(x))).find((i) => i >= 0);
+    // SAP MB52 "Stock in Transit" (else a transit qty column, not its value): taken as its own location "In transit"
+    const transitCol = [/stock\s*in\s*transit/i, /transit/i].map((re) => head.findIndex((x) => re.test(x) && !/value|amount|₹/i.test(x))).find((i) => i >= 0 && i !== m.store);
     const numOf = (c: unknown) => (typeof c === "number" ? c : Number(txt(c).replace(/,/g, "")));
     const lines: Line[] = [];
     for (const r of rows.slice(h + 1)) {
@@ -142,13 +145,15 @@ export function FgStockView({ products, stock, remarks, poRate = {}, monthly = f
       // without a storage location column, a row saying rejection / scrap / blocked is left out
       const loc = locCol != null ? txt(r[locCol]) || "(blank)" : r.some((c) => typeof c === "string" && BAD_LOC.test(c)) ? "Rejection / blocked" : "";
       lines.push({ code, our, qty, loc, how });
+      const t = transitCol != null ? numOf(r[transitCol]) : 0;
+      if (t > 0 && !BAD_LOC.test(loc)) lines.push({ code, our, qty: t, loc: TRANSIT, how });
     }
     if (!lines.length) return setMsg(`No FG code found in ${f.name}.`);
     const r: Read = { file: f.name, col: m.store != null ? head[m.store] : null, lines };
     const all = [...new Set(lines.map((l) => l.loc))];
     // FG stock = the Despatch store only (not Pre Despatch, production, quality, rejection); WIP: all but rejection
     const despatch = all.filter((x) => /^(despatch|dispatch)$/i.test(x));
-    const use = new Set(kind === "fg" && despatch.length ? despatch : all.filter((x) => !BAD_LOC.test(x)));
+    const use = new Set(kind === "fg" && despatch.length ? [...despatch, ...all.filter((x) => x === TRANSIT)] : all.filter((x) => !BAD_LOC.test(x)));
     apply(r, use, new Set());
     setRead(r);
     if (lines.some((l) => use.has(l.loc) && l.qty && (!l.our || l.how !== "same"))) setShowMiss(true);
