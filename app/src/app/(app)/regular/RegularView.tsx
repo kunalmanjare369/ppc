@@ -9,7 +9,7 @@ import { PoBox, type Po } from "../rnd/PoBox";
 import { EbomUpload, type Fg } from "../rnd/EbomUpload";
 import type { PartLite } from "@/components/ChildPartsEditor";
 
-const MONTHS = 4;
+const MONTHS = 6;
 
 export function RegularView({ data, pos, hasAi, fgs, parts: childParts }: { data: DemandData; pos: Po[]; hasAi: boolean; fgs: Fg[]; parts: PartLite[] }) {
   const bomOf = new Map(fgs.map((f) => [f.id, f.bom]));
