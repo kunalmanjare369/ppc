@@ -13,7 +13,7 @@ import type { PartLite } from "@/components/ChildPartsEditor";
 import { ChildPartsEditor, blankChild, childLines, type ChildRow } from "@/components/ChildPartsEditor";
 import { PoBox, type Po } from "./PoBox";
 
-export type Fg = { id: string; code: string; name: string; customer: string | null; customer_part_no: string | null; dev_no: string | null; prod_no: string | null; ebom_ref: string | null; bom: number };
+export type Fg = { id: string; code: string; name: string; customer: string | null; customer_part_no: string | null; dev_no: string | null; prod_no: string | null; ebom_ref: string | null; bom: number; model?: string | null };
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
@@ -107,7 +107,7 @@ export function EbomUpload({ data, fgs, parts, hasAi, pos, target, label, hint }
       const r = await saveEbom({
         fg: {
           code: form.code.trim().toUpperCase(), name: form.name.trim(), customer: linkedFg?.customer ?? cust?.name ?? (e.customer || null),
-          customer_part_no: form.customerPartNo.trim() || null, dev_no: e.devNo || null, prod_no: e.prodNo || null,
+          customer_part_no: form.customerPartNo.trim() || null, dev_no: e.devNo || null, prod_no: e.prodNo || null, ...(e.model.trim() && { model: e.model.trim() }), // an EBOM without a model keeps the one typed
           ebom_ref: [e.doc, e.rev && "Rev " + e.rev, e.date].filter(Boolean).join(" · ") || e.file,
         },
         linked_product_id: linkedFg?.id ?? null,

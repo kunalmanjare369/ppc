@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { writeBom, type BomIn } from "@/lib/bom-write";
 
 export type EbomSave = {
-  fg: { code: string; name: string; customer: string | null; customer_part_no: string | null; dev_no: string | null; prod_no: string | null; ebom_ref: string | null };
+  fg: { code: string; name: string; customer: string | null; customer_part_no: string | null; dev_no: string | null; prod_no: string | null; ebom_ref: string | null; model?: string | null };
   /** FG already linked to this customer part (e.g. the RFG… code, now coming back as FG…) */
   linked_product_id: string | null;
   lines: { code: string; name: string; make: string; unit: string; qty: number }[];
@@ -27,7 +27,7 @@ export async function saveEbom(x: EbomSave) {
   if (!w.ok) return fail({ message: w.error });
 
   if (x.link) {
-    const { error } = await sb.from("customer_parts").upsert({ ...x.link, product_id: id });
+    const { error } = await sb.from("customer_parts").upsert({ ...x.link, product_id: id, ...(x.fg.model && { model: x.fg.model }) });
     if (error) return fail(error);
   }
   const gone = (x.removed ?? []).filter((r) => r.reason.trim());

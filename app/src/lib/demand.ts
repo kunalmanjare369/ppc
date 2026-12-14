@@ -6,7 +6,7 @@ export type Customer = { id: string; name: string; mail_domains: string | null; 
 export type CustLocation = { id: string; customer_id: string; city: string; state: string | null; plant: string | null; address: string | null; gstin: string | null };
 /** Dispatch-to company (consignee) of a location, with its own address. Bill to = the customer. */
 export type ShipTo = { id: string; location_id: string; company: string; address: string | null; gstin: string | null };
-export type CustPart = { customer_id: string; customer_part_no: string; product_id: string | null; description: string | null; rnd_sent_on?: string | null; rnd_followup_on?: string | null; rnd_followups?: number; rnd_note?: string | null };
+export type CustPart = { customer_id: string; customer_part_no: string; product_id: string | null; description: string | null; rnd_sent_on?: string | null; rnd_followup_on?: string | null; rnd_followups?: number; rnd_note?: string | null; model?: string | null };
 export type Schedule = { id: string; customer_id: string; received_on: string; subject: string | null; created_at: string; kind?: "schedule" | "trial" };
 export type ScheduleLine = { schedule_id: string; location_id: string; customer_part_no: string; description: string | null; month: string; qty: number; firm: boolean; cutoff: boolean; ship_to_id?: string | null };
 

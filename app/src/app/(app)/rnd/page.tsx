@@ -8,7 +8,7 @@ export default async function Rnd() {
   const sb = await createClient();
   const [d, fgs, parts, bom, pos, removals] = await Promise.all([
     loadDemandData(),
-    sb.from("products").select("id, code, name, customer, customer_part_no, dev_no, prod_no, ebom_ref").order("code"),
+    sb.from("products").select("id, code, name, customer, customer_part_no, dev_no, prod_no, ebom_ref, model").order("code"),
     sb.from("parts").select("code, name, supplier, uom").order("code").limit(100000),
     sb.from("bom").select("product_id").limit(100000),
     sb.from("customer_pos").select("id, customer_id, customer_part_no, po_no, po_date, rate, currency, stage, file_name, created_at").order("created_at", { ascending: false }),
