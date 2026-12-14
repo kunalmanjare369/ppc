@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addMonths, planRow, workDays } from "./prodplan";
+import { addMonths, planRow, workDays } from "./prodplan.ts";
 
 test("production = schedule + safety stock - stock, rounded up to the pack", () => {
   // safety stock 10 days of 5200 over 26 days = 2000; 6000 + 2000 - 1500 = 6500
