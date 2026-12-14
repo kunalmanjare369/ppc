@@ -217,7 +217,7 @@ export function FgStockView({ products, stock, remarks, poRate = {}, monthly = f
           })}
         </div>
       )}
-      <div className={`grid gap-3 ${monthly ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
+      <div className={`grid gap-3 ${monthly ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
         {KINDS.map((k) => {
           const w = worth(k);
           return (
@@ -228,6 +228,17 @@ export function FgStockView({ products, stock, remarks, poRate = {}, monthly = f
             </button>
           );
         })}
+        {(() => {
+          const all = KINDS.map(worth);
+          const miss = all.reduce((a, w) => a + w.noPrice, 0);
+          return (
+            <div className="card bg-brand-800 p-4 text-white">
+              <div className="text-xs font-semibold uppercase tracking-wide text-white/70">Total stock value</div>
+              <div className="mt-1 text-2xl font-bold tabular-nums">{inr(all.reduce((a, w) => a + w.value, 0))}</div>
+              <div className="text-xs text-white/70">{fmt(all.reduce((a, w) => a + w.pcs, 0))} pcs · {monthly ? "FG + WIP + Warehouse" : "FG + WIP"}{miss > 0 && <span className="font-semibold text-amber-300"> · ⚠ {miss} without a price</span>}</div>
+            </div>
+          );
+        })()}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {KINDS.map((k) => (
