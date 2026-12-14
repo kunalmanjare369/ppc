@@ -26,6 +26,7 @@ const KEYS = {
   fg_stock: "product_id,kind",
   stock_remarks: "code",
   prod_plans: "month",
+  holidays: "day",
 } as const;
 export type Table = keyof typeof KEYS;
 

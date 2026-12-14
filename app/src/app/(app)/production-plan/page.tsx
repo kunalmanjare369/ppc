@@ -6,11 +6,12 @@ import { ProdPlanView, type PlanRec, type Prod, type Stock } from "./ProdPlanVie
 
 export default async function ProductionPlan() {
   const sb = await createClient();
-  const [data, { data: products }, { data: stock }, { data: plans }, poRate] = await Promise.all([
+  const [data, { data: products }, { data: stock }, { data: plans }, { data: holidays }, poRate] = await Promise.all([
     loadDemandData(),
     sb.from("products").select("id, code, name, customer, pack_size, price").eq("active", true).order("code"),
     sb.from("fg_stock").select("product_id, kind, qty, as_on").in("kind", ["mfg", "mwip", "mwh", "mtr"]),
     sb.from("prod_plans").select("*"),
+    sb.from("holidays").select("day, name").order("day"),
     poRates(sb),
   ]);
   // customer schedules per FG and month: the latest mail of each delivery location, all locations added up
@@ -27,8 +28,9 @@ export default async function ProductionPlan() {
       <div>
         <h1 className="h1">Production planning</h1>
         <p className="muted mt-1">
-          Production = schedule of the month + safety stock − stock (FG + WIP + warehouse + in transit, from Monthly FG stock), rounded up to the pack size.
-          Safety stock = safety days × next month&apos;s forecast per working day. Yellow cells can be changed; Save keeps the plan of the month.
+          6 months ahead. Production of a month = its schedule + safety stock − opening stock, rounded up to the pack size; the month&apos;s closing stock opens the next.
+          First opening stock = FG + WIP + warehouse + in transit (Monthly FG stock). Safety stock = safety days × next month&apos;s schedule per working day.
+          Working days = days − Sundays − holidays. Yellow cells can be changed; Save keeps the plan.
         </p>
       </div>
       <ProdPlanView
@@ -36,6 +38,7 @@ export default async function ProductionPlan() {
         demand={demand}
         stock={(stock ?? []) as Stock[]}
         plans={(plans ?? []) as PlanRec[]}
+        holidays={holidays ?? []}
       />
     </div>
   );

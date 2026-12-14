@@ -25,13 +25,33 @@ export function planRow(i: PlanIn): PlanOut {
   return { ss, opening, need, prod, excess: need < 0 ? -need : 0, perDay: i.wd > 0 ? Math.ceil(prod / i.wd) : 0 };
 }
 
-/** Mon–Sat of a month (Sundays off): the default working days. from: count only from this day of the month. */
-export function workDays(month: string, from = 1): number {
+/** Working days of a month: days − Sundays − holidays ("YYYY-MM-DD"). from: count only from this day of the month. */
+export function workDays(month: string, from = 1, holidays: Set<string> = new Set()): number {
   const [y, m] = month.split("-").map(Number);
   const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
   let n = 0;
-  for (let d = from; d <= last; d++) if (new Date(Date.UTC(y, m - 1, d)).getUTCDay() !== 0) n++;
+  for (let d = from; d <= last; d++) {
+    const day = new Date(Date.UTC(y, m - 1, d));
+    if (day.getUTCDay() !== 0 && !holidays.has(day.toISOString().slice(0, 10))) n++;
+  }
   return n;
+}
+
+export type MonthOut = PlanOut & { closing: number };
+/** Rolling plan of n months for one FG: each month's closing stock (opening + production − schedule) opens the next.
+ *  sched: n+1 months (the last one only for the safety stock of month n); wd: n+1 working days. */
+export function planMonths(i: { sched: number[]; wd: number[]; sd: number; stock: number; pack: number; carry?: number }): MonthOut[] {
+  const out: MonthOut[] = [];
+  let open = i.stock + (i.carry ?? 0);
+  for (let k = 0; k < i.sched.length - 1; k++) {
+    // no forecast after the horizon: the safety stock follows this month's schedule
+    const fc = i.sched[k + 1] || (k === i.sched.length - 2 ? i.sched[k] : 0);
+    const r = planRow({ sched: i.sched[k], fc, wd: i.wd[k], wdNext: i.wd[k + 1] || i.wd[k], sd: i.sd, stock: open, pack: i.pack });
+    const closing = r.opening + r.prod - i.sched[k];
+    out.push({ ...r, closing });
+    open = closing;
+  }
+  return out;
 }
 
 /** "2026-12-01" + n months */
