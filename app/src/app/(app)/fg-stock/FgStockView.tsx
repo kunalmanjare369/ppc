@@ -1,7 +1,7 @@
 "use client";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { saveRows } from "@/app/actions";
+import { deleteRows, saveRows } from "@/app/actions";
 import { fmt } from "@/lib/format";
 
 export type Row = { product_id: string; kind: Kind; qty: number; as_on: string };
@@ -9,12 +9,17 @@ type Kind = "fg" | "wip" | "disp";
 const LABEL = { fg: "FG stock", wip: "WIP (in production)", disp: "Dispatched this month" };
 const QTY = { fg: "FG qty", wip: "WIP qty", disp: "Dispatched qty" };
 type P = { id: string; code: string; name: string; customer: string | null };
+export type Remark = { code: string; remark: string; updated_at: string };
+/** one stock row of a dropped file: its code as written, ours if we have it, qty, storage location */
+type Line = { code: string; our: P | null; qty: number; loc: string };
+type Read = { file: string; col: string | null; lines: Line[] };
+const BAD_LOC = /reject|scrap|block/i;
 
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 const dmy = (d: string) => d.split("-").reverse().join(".");
 const key = (s: string) => s.toUpperCase().replace(/^'/, "").replace(/[^A-Z0-9]/g, "");
 
-export function FgStockView({ products, stock }: { products: P[]; stock: Row[] }) {
+export function FgStockView({ products, stock, remarks }: { products: P[]; stock: Row[]; remarks: Remark[] }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [kind, setKind] = useState<Kind>("fg");
@@ -23,6 +28,9 @@ export function FgStockView({ products, stock }: { products: P[]; stock: Row[] }
   const [paste, setPaste] = useState<string | null>(null);
   const [msg, setMsg] = useState("");
   const [drag, setDrag] = useState(false);
+  const [read, setRead] = useState<Read | null>(null); // last dropped file
+  const [locs, setLocs] = useState<Set<string>>(new Set()); // storage locations counted
+  const [showMiss, setShowMiss] = useState(false);
 
   const have = new Map(stock.filter((s) => s.kind === kind).map((s) => [s.product_id, s]));
   const byCode = new Map(products.map((p) => [key(p.code), p]));
@@ -41,7 +49,17 @@ export function FgStockView({ products, stock }: { products: P[]; stock: Row[] }
       if (r.ok) { setEdit({}); setPaste(null); router.refresh(); }
     });
 
-  // the assembly manager's Excel / CSV dropped in: each row with one of our FG codes → "code <tab> qty" (last number in the row)
+  // the file's rows of the chosen storage locations, added up per FG → the paste box
+  const apply = (r: Read, use: Set<string>) => {
+    const sum = new Map<string, number>();
+    let n = 0;
+    for (const l of r.lines) if (l.our && use.has(l.loc)) { sum.set(l.our.code, (sum.get(l.our.code) ?? 0) + l.qty); n++; }
+    setLocs(use);
+    setPaste([...sum].map(([c, q]) => `${c}\t${Math.round(q * 1000) / 1000}`).join("\n"));
+    setMsg(sum.size ? `Read ${r.file}: ${n} rows → ${sum.size} FG${sum.size > 1 ? "s" : ""} (rows of the same FG added together${r.col ? `, qty from the "${r.col}" column` : ""}). Check them below, then Save.` : `No FG of ours in the chosen storage locations of ${r.file}.`);
+  };
+
+  // SAP MB52 / any Excel or CSV dropped in: rows with an FG code (ours, or an FG code we don't have) and their qty
   const onFile = async (f: File) => {
     setMsg("");
     let rows: unknown[][] = [];
@@ -57,27 +75,52 @@ export function FgStockView({ products, stock }: { products: P[]; stock: Row[] }
     } catch (e) {
       return setMsg("Could not read " + f.name + ": " + String(e));
     }
-    // SAP MB52 etc.: a heading row names the qty column ("Unrestricted", "Closing qty" ...); without one, the last number in the row
     const { guessMapping } = await import("@/lib/stock-file");
-    const head = rows.slice(0, 20).map((r) => guessMapping(r as never).store).find((c) => c != null);
-    const numOf = (c: unknown) => (typeof c === "number" ? c : Number(String(c ?? "").replace(/,/g, "").trim()));
-    // one FG has many rows (batches, storage locations): added together; rejection / scrap / blocked rows are not stock
-    const sum = new Map<string, number>();
-    let lines = 0, skipped = 0;
-    for (const r of rows) {
-      const code = r.map((c) => String(c ?? "").trim()).find((c) => byCode.has(key(c)));
+    const txt = (c: unknown) => String(c ?? "").trim();
+    // a heading row names the qty column ("Unrestricted", "Closing qty" ...), the material column and the storage location; without one, the last number in the row
+    const h = rows.slice(0, 20).findIndex((r) => guessMapping(r as never).store != null);
+    const head = h >= 0 ? rows[h].map(txt) : [];
+    const m = h >= 0 ? guessMapping(rows[h] as never) : {};
+    const locCol = [/descr.*stor|stor.*desc/i, /storage\s*loc|^sloc$/i].map((re) => head.findIndex((x) => re.test(x))).find((i) => i >= 0);
+    const numOf = (c: unknown) => (typeof c === "number" ? c : Number(txt(c).replace(/,/g, "")));
+    const lines: Line[] = [];
+    for (const r of rows.slice(h + 1)) {
+      let code = m.code != null ? txt(r[m.code]) : r.map(txt).find((c) => byCode.has(key(c))) ?? "";
       if (!code) continue;
-      if (r.some((c) => typeof c === "string" && /reject|scrap|block/i.test(c))) { skipped++; continue; }
-      const qty = head != null ? numOf(r[head]) : r.map(numOf).filter((n, i) => String(r[i] ?? "").trim() !== "" && Number.isFinite(n)).at(-1);
+      const our = byCode.get(key(code)) ?? null;
+      // a code we don't have counts only if it is an FG: FG… / RFG… or SAP material type ZFG… / FERT
+      if (!our && !(/^R?FG/i.test(code) || r.some((c) => /^(Z?S?FG\w*|FERT)$/i.test(txt(c))))) continue;
+      if (our) code = our.code;
+      const qty = m.store != null ? numOf(r[m.store]) : r.map(numOf).filter((n, i) => txt(r[i]) !== "" && Number.isFinite(n)).at(-1);
       if (qty == null || !Number.isFinite(qty)) continue;
-      const k = byCode.get(key(code))!.code;
-      sum.set(k, (sum.get(k) ?? 0) + qty);
-      lines++;
+      // without a storage location column, a row saying rejection / scrap / blocked is left out
+      const loc = locCol != null ? txt(r[locCol]) || "(blank)" : r.some((c) => typeof c === "string" && BAD_LOC.test(c)) ? "Rejection / blocked" : "";
+      lines.push({ code, our, qty, loc });
     }
-    if (!sum.size) return setMsg(`No FG code of ours found in ${f.name}.`);
-    setPaste([...sum].map(([c, q]) => `${c}\t${Math.round(q * 1000) / 1000}`).join("\n"));
-    setMsg(`Read ${f.name}: ${lines} rows → ${sum.size} FG${sum.size > 1 ? "s" : ""} (rows of the same FG added together${head != null ? `, qty from the "${String(rows.find((r) => guessMapping(r as never).store === head)![head])}" column` : ""}${skipped ? `, ${skipped} rejection / blocked rows left out` : ""}). Check them below, then Save.`);
+    if (!lines.length) return setMsg(`No FG code found in ${f.name}.`);
+    const r: Read = { file: f.name, col: m.store != null ? head[m.store] : null, lines };
+    const all = [...new Set(lines.map((l) => l.loc))];
+    // FG stock = the Despatch store only (not Pre Despatch, production, quality, rejection); WIP / dispatched: all but rejection
+    const despatch = all.filter((x) => /^(despatch|dispatch)$/i.test(x));
+    apply(r, new Set(kind === "fg" && despatch.length ? despatch : all.filter((x) => !BAD_LOC.test(x))));
+    setRead(r);
+    if (lines.some((l) => !l.our)) setShowMiss(true);
   };
+
+  // FG codes in the file that we don't have: what our system calls them (FG… ↔ RFG…), qty left out, remark
+  const remarkOf = new Map(remarks.map((x) => [key(x.code), x]));
+  const core = (c: string) => key(c).replace(/^R?FG/, "");
+  const missing = read
+    ? [...read.lines.filter((l) => !l.our).reduce((mm, l) => mm.set(l.code, (mm.get(l.code) ?? 0) + (locs.has(l.loc) ? l.qty : 0)), new Map<string, number>())].map(([code, qty]) => ({
+        code, qty, ours: products.find((p) => core(p.code) === core(code) && core(code) !== ""),
+      })).sort((a, b) => b.qty - a.qty) // biggest qty left out first
+    : [];
+  const saveRemark = (code: string, remark: string) =>
+    start(async () => {
+      const r = remark.trim() ? await saveRows("stock_remarks", [{ code, remark: remark.trim(), updated_at: new Date().toISOString() }]) : await deleteRows("stock_remarks", [{ code }]);
+      setMsg(r.ok ? (remark.trim() ? `Remark saved for ${code}.` : `Remark removed for ${code}.`) : "Error: " + r.error);
+      if (r.ok) router.refresh();
+    });
 
   const changed = Object.entries(edit).filter(([id, v]) => v.trim() !== "" && Number(v) !== Number(have.get(id)?.qty ?? NaN));
   const bad = changed.filter(([, v]) => !(Number(v) >= 0));
@@ -96,7 +139,7 @@ export function FgStockView({ products, stock }: { products: P[]; stock: Row[] }
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         {(["fg", "wip", "disp"] as const).map((k) => (
-          <button key={k} type="button" onClick={() => { setKind(k); setEdit({}); setPaste(null); setMsg(""); }}
+          <button key={k} type="button" onClick={() => { setKind(k); setEdit({}); setPaste(null); setRead(null); setMsg(""); }}
             className={`rounded-xl px-4 py-2 text-sm font-semibold ${kind === k ? "bg-brand-800 text-white" : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"}`}>
             {{ fg: "FG · ready", wip: "WIP · work in process", disp: "Dispatched · this month" }[k]}
           </button>
@@ -129,6 +172,32 @@ export function FgStockView({ products, stock }: { products: P[]; stock: Row[] }
         </div>
         {msg && <div className="rounded-lg bg-slate-900 px-3 py-2 text-xs text-white" onClick={() => setMsg("")}>{msg}</div>}
 
+        {paste !== null && read && (() => {
+          const byLoc = new Map<string, { n: number; qty: number }>();
+          read.lines.filter((l) => l.our).forEach((l) => byLoc.set(l.loc, { n: (byLoc.get(l.loc)?.n ?? 0) + 1, qty: (byLoc.get(l.loc)?.qty ?? 0) + l.qty }));
+          return (
+            <div className="space-y-2 rounded-xl bg-indigo-50/60 p-3 ring-1 ring-indigo-100">
+              {byLoc.size > 1 || !byLoc.has("") ? (
+                <>
+                  <div className="text-xs font-semibold text-slate-700">Storage locations counted as {label} <span className="font-normal text-slate-500">(tick / untick: the list below changes)</span></div>
+                  <div className="flex flex-wrap gap-2">
+                    {[...byLoc].sort((a, b) => b[1].qty - a[1].qty).map(([loc, v]) => (
+                      <label key={loc} className={`flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs ring-1 ${locs.has(loc) ? "bg-white font-semibold text-slate-900 ring-brand-400" : "bg-slate-100 text-slate-500 ring-slate-200 line-through"}`}>
+                        <input type="checkbox" checked={locs.has(loc)} onChange={() => { const n = new Set(locs); if (n.has(loc)) n.delete(loc); else n.add(loc); apply(read, n); }} />
+                        {loc || "(no location)"} · {fmt(v.qty)} pcs · {v.n} rows
+                      </label>
+                    ))}
+                  </div>
+                </>
+              ) : null}
+              {missing.length > 0 && (
+                <button type="button" className="chip bg-rose-100 text-rose-800 ring-1 ring-rose-200 hover:bg-rose-200" onClick={() => setShowMiss(true)}>
+                  ⚠ {missing.length} FG code{missing.length > 1 ? "s" : ""} in the file not in our system: see and add a remark
+                </button>
+              )}
+            </div>
+          );
+        })()}
         {paste !== null && (
           <div className="space-y-2 rounded-xl bg-slate-50 p-3">
             <div className="text-xs text-slate-600"><b>Drag and drop the Excel / CSV file here</b>, or copy two columns from Excel, <b>FG code</b> and <b>{QTY[kind]}</b>, and paste here. FGs not in the list keep their qty.</div>
@@ -171,6 +240,62 @@ export function FgStockView({ products, stock }: { products: P[]; stock: Row[] }
           </table>
         </div>
       </div>
+      {remarks.length > 0 && (
+        <div className="card p-4">
+          <h2 className="mb-2 font-semibold text-slate-900">Remarks: codes from stock files not in our system</h2>
+          <div className="space-y-1.5">
+            {remarks.map((x) => (
+              <div key={x.code} className="flex flex-wrap items-center gap-3 text-sm">
+                <span className="w-56 font-mono text-xs font-semibold">{x.code}</span>
+                <RemarkBox key={x.remark} code={x.code} value={x.remark} disabled={pending} onSave={saveRemark} />
+                <span className="text-xs text-slate-400">{new Date(x.updated_at).toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata" }).replace(/\//g, ".")}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {showMiss && missing.length > 0 && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 p-4" onClick={() => setShowMiss(false)}>
+          <div className="max-h-[85vh] w-full max-w-4xl overflow-auto rounded-2xl bg-white p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-semibold text-slate-900">⚠ {missing.length} FG code{missing.length > 1 ? "s" : ""} in {read?.file} not in our system</h2>
+                <p className="text-sm text-slate-500">Their qty is <b>not</b> taken into {label}. If the FG is in mass production but ours is still RFG…, change our code to FG… (FG masters), then drop the file again.</p>
+              </div>
+              <button type="button" className="btn" onClick={() => setShowMiss(false)}>Close</button>
+            </div>
+            <table className="mt-3 w-full text-sm">
+              <thead><tr className="border-b text-left text-xs text-slate-500"><th className="py-2 pr-3">Code in the file</th><th className="pr-3 text-right">Qty left out</th><th className="pr-3">In our system</th><th>Remark</th></tr></thead>
+              <tbody>
+                {missing.map((x) => (
+                  <tr key={x.code} className="border-b border-slate-100 align-top">
+                    <td className="py-2 pr-3 font-mono text-xs font-semibold">{x.code}</td>
+                    <td className="py-2 pr-3 text-right tabular-nums">{fmt(x.qty)}</td>
+                    <td className="py-2 pr-3 text-xs">
+                      {x.ours ? (
+                        <>as <b className="font-mono">{x.ours.code}</b> <span className={`chip ${/^RFG/i.test(x.ours.code) ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800"}`}>{/^RFG/i.test(x.ours.code) ? "Development" : "Mass production"}</span><div className="text-slate-500">{x.ours.name}</div></>
+                      ) : <span className="chip bg-rose-100 text-rose-700">Not in our system</span>}
+                    </td>
+                    <td className="py-2"><RemarkBox key={remarkOf.get(key(x.code))?.remark ?? ""} code={x.code} value={remarkOf.get(key(x.code))?.remark ?? ""} disabled={pending} onSave={saveRemark} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A remark with its own Save (empty + Save removes it). */
+function RemarkBox({ code, value, disabled, onSave }: { code: string; value: string; disabled?: boolean; onSave: (code: string, remark: string) => void }) {
+  const [v, setV] = useState(value);
+  return (
+    <div className="flex min-w-0 flex-1 gap-2">
+      <input className="input min-w-0 flex-1 py-1 text-xs" placeholder="e.g. moved to mass production, change RFG → FG" value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === "Enter" && v !== value && onSave(code, v)} />
+      <button type="button" className="btn py-1 text-xs" disabled={disabled || v === value} onClick={() => onSave(code, v)}>Save</button>
     </div>
   );
 }
