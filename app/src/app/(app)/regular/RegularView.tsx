@@ -16,6 +16,8 @@ export function RegularView({ data, pos, hasAi, fgs, parts: childParts }: { data
   const [cust, setCust] = useState("");
   const [q, setQ] = useState("");
   const [only, setOnly] = useState<"" | "nopo">("");
+  const [mf, setMf] = useState(""); // model filter: a part name (customer's description or our FG name)
+  const [view, setView] = useState<"detail" | "list">("detail");
   const nowM = ymOf(new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }));
   const months = Array.from({ length: MONTHS }, (_, i) => nowM + i);
   const custName = new Map(data.customers.map((c) => [c.id, c.name]));
@@ -42,8 +44,16 @@ export function RegularView({ data, pos, hasAi, fgs, parts: childParts }: { data
   const all = [...parts.values()].sort((a, b) => (custName.get(a.customer_id) ?? "").localeCompare(custName.get(b.customer_id) ?? "") || a.no.localeCompare(b.no));
   const withPo = all.filter((p) => posOf(p.customer_id, p.no).length).length;
   const s = q.trim().toLowerCase();
+  const nm = (x: string | null | undefined) => (x ?? "").trim().replace(/\s+/g, " ").toUpperCase();
+  const names = (p: (typeof all)[number]) => [p.desc, fg.get(p.product_id)?.name];
+  // the Model dropdown: part names of the chosen customer, with how many parts carry each
+  const models = new Map<string, { label: string; n: number }>();
+  for (const p of all.filter((p) => !cust || p.customer_id === cust))
+    [...new Set(names(p).map(nm).filter(Boolean))].forEach((k) => models.set(k, { label: models.get(k)?.label ?? names(p).find((x) => nm(x) === k)!.trim(), n: (models.get(k)?.n ?? 0) + 1 }));
+  const modelList = [...models].sort((a, b) => a[1].label.localeCompare(b[1].label));
   const rows = all.filter((p) =>
     (!cust || p.customer_id === cust) &&
+    (!mf || names(p).some((x) => nm(x) === mf)) &&
     (!only || !posOf(p.customer_id, p.no).length) &&
     (!s || [p.no, p.desc, fg.get(p.product_id)?.code, fg.get(p.product_id)?.name].some((x) => x?.toLowerCase().includes(s))));
   const custs = [...new Set(all.map((p) => p.customer_id))];
@@ -65,15 +75,34 @@ export function RegularView({ data, pos, hasAi, fgs, parts: childParts }: { data
       <div className="card flex flex-wrap items-end gap-3 p-4">
         <label className="space-y-1 text-xs font-medium text-slate-600">
           Customer
-          <select className="input" value={cust} onChange={(e) => setCust(e.target.value)}>
+          <select className="input" value={cust} onChange={(e) => { setCust(e.target.value); setMf(""); }}>
             <option value="">All customers ({all.length})</option>
             {custs.map((c) => <option key={c} value={c}>{custName.get(c)} ({all.filter((p) => p.customer_id === c).length})</option>)}
+          </select>
+        </label>
+        <label className="space-y-1 text-xs font-medium text-slate-600">
+          Model
+          <select className="input block min-w-72 max-w-md" value={mf} onChange={(e) => setMf(e.target.value)}>
+            <option value="">All models ({modelList.length})</option>
+            {modelList.map(([k, m]) => <option key={k} value={k}>{m.label} ({m.n})</option>)}
           </select>
         </label>
         <label className="min-w-60 flex-1 space-y-1 text-xs font-medium text-slate-600">
           Search
           <input className="input w-full" placeholder="Customer part no., our FG, name…" value={q} onChange={(e) => setQ(e.target.value)} />
         </label>
+        {(cust || mf || q) && <button type="button" className="btn" onClick={() => { setCust(""); setMf(""); setQ(""); }}>Show all</button>}
+        <div className="space-y-1 text-xs font-medium text-slate-600">
+          View
+          <div className="flex rounded-xl bg-slate-100 p-1">
+            {(["detail", "list"] as const).map((v) => (
+              <button key={v} type="button" onClick={() => setView(v)}
+                className={`rounded-lg px-3 py-1.5 text-sm font-semibold ${view === v ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"}`}>
+                {v === "detail" ? "▤ Detailed" : "☰ List"}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
 
       <div className="card overflow-hidden">
@@ -85,6 +114,7 @@ export function RegularView({ data, pos, hasAi, fgs, parts: childParts }: { data
                   <th className="px-5 py-2">Customer part no.</th>
                   <th className="px-3 py-2">Our FG</th>
                   {months.map((m) => <th key={m} className="px-3 py-2 text-right">{ymLabel(m)}</th>)}
+                  {view === "list" && <><th className="px-3 py-2">Customer PO</th><th className="px-3 py-2">BOM</th><th /></>}
                 </tr>
               </thead>
               <tbody>
@@ -94,7 +124,7 @@ export function RegularView({ data, pos, hasAi, fgs, parts: childParts }: { data
                   return (
                     <Fragment key={p.customer_id + p.no}>
                       {(i === 0 || rows[i - 1].customer_id !== p.customer_id) && (
-                        <tr><td colSpan={2 + MONTHS} className="border-t border-slate-200 bg-slate-50 px-5 py-1.5 text-xs font-semibold uppercase tracking-wide text-slate-600">{custName.get(p.customer_id)} · {rows.filter((x) => x.customer_id === p.customer_id).length}</td></tr>
+                        <tr><td colSpan={2 + MONTHS + (view === "list" ? 3 : 0)} className="border-t border-slate-200 bg-slate-50 px-5 py-1.5 text-xs font-semibold uppercase tracking-wide text-slate-600">{custName.get(p.customer_id)} · {rows.filter((x) => x.customer_id === p.customer_id).length}</td></tr>
                       )}
                       <tr className="border-t border-slate-100">
                         <td className="px-5 py-2">
@@ -108,8 +138,19 @@ export function RegularView({ data, pos, hasAi, fgs, parts: childParts }: { data
                           {f && <span className={"chip mt-0.5 " + (dev ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-700")}>{dev ? "RFG · development" : "FG · mass production"}</span>}
                         </td>
                         {months.map((m) => <td key={m} className="px-3 py-2 text-right tabular-nums">{p.qty.get(m) ? fmt(p.qty.get(m)) : <span className="text-slate-300">—</span>}</td>)}
+                        {view === "list" && (() => {
+                          const po = posOf(p.customer_id, p.no)[0]; // newest first
+                          const bom = bomOf.get(p.product_id) ?? 0;
+                          return (
+                            <>
+                              <td className="whitespace-nowrap px-3 py-2 text-xs">{po ? <span className="text-emerald-700">{po.po_no}{po.rate != null ? ` · ${po.currency === "INR" ? "₹" : po.currency + " "}${po.rate}` : ""}</span> : <span className="chip bg-rose-100 text-rose-700">No PO</span>}</td>
+                              <td className="whitespace-nowrap px-3 py-2 text-xs">{bom ? `${bom} parts` : <span className="chip bg-rose-100 text-rose-700">BOM missing</span>}</td>
+                              <td className="px-3 py-2 text-right"><button type="button" className="btn whitespace-nowrap py-1 text-xs" onClick={() => { setCust(p.customer_id); setMf(nm(p.desc || f?.name)); setQ(""); setView("detail"); }}>Details →</button></td>
+                            </>
+                          );
+                        })()}
                       </tr>
-                      <tr>
+                      {view === "detail" && <tr>
                         <td colSpan={2 + MONTHS} className="px-5 pb-3 pt-0">
                           <div className="flex flex-wrap items-start gap-3 rounded-xl bg-slate-50 px-3 py-2">
                             <span className="pt-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Customer PO</span>
@@ -124,7 +165,7 @@ export function RegularView({ data, pos, hasAi, fgs, parts: childParts }: { data
                             </div>
                           </div>
                         </td>
-                      </tr>
+                      </tr>}
                     </Fragment>
                   );
                 })}
