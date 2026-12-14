@@ -29,7 +29,7 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState("");
   const [cf, setCf] = useState(""); // customer filter
-  const [mf, setMf] = useState(""); // model filter: "" all, "-" no model yet
+  const [mf, setMf] = useState(""); // model filter: a part name (customer's description or our FG name), "" = all
 
   const custName = new Map(data.customers.map((c) => [c.id, c.name]));
   const linksOf = (id: string) => data.links.filter((l) => l.product_id === id);
@@ -38,12 +38,13 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
   // from an EBOM, or a part no. R&D mailed for a part we sent them
   const allDone = fgs.filter((f) => f.ebom_ref || data.links.some((l) => l.product_id === f.id && l.rnd_sent_on));
   const doneCust = (f: Fg) => linksOf(f.id)[0]?.customer_id ?? data.customers.find((c) => norm(c.name) === norm(f.customer ?? ""))?.id ?? "";
-  const linkModel = new Map(data.links.filter((l) => l.model).map((l) => [l.customer_id + "|" + partKey(l.customer_part_no), l.model!]));
-  const fgModel = (f: Fg) => f.model || linksOf(f.id).find((l) => l.model)?.model || "";
-  const okModel = (m: string | null | undefined) => !mf || (mf === "-" ? !m : m === mf);
+  // model = the part's name: "Front Cushion Wiring Harness"; an FG answers to its own name and its customer parts' names
+  const nm = (x: string | null | undefined) => (x ?? "").trim().replace(/\s+/g, " ").toUpperCase();
+  const fgNames = (f: Fg) => [f.name, ...linksOf(f.id).map((l) => l.description)];
+  const okModel = (names: (string | null | undefined)[]) => !mf || names.some((x) => nm(x) === mf);
   // customer-wise: grouped by customer, oldest sent first inside each
-  const waiting = allWaiting.filter((l) => (!cf || l.customer_id === cf) && okModel(l.model)).sort((a, b) => byCust(a.customer_id, b.customer_id) || a.rnd_sent_on!.localeCompare(b.rnd_sent_on!));
-  const done = allDone.filter((f) => (!cf || doneCust(f) === cf) && okModel(fgModel(f))).sort((a, b) => byCust(doneCust(a), doneCust(b)) || a.code.localeCompare(b.code));
+  const waiting = allWaiting.filter((l) => (!cf || l.customer_id === cf) && okModel([l.description])).sort((a, b) => byCust(a.customer_id, b.customer_id) || a.rnd_sent_on!.localeCompare(b.rnd_sent_on!));
+  const done = allDone.filter((f) => (!cf || doneCust(f) === cf) && okModel(fgNames(f))).sort((a, b) => byCust(doneCust(a), doneCust(b)) || a.code.localeCompare(b.code));
 
   // customer parts in schedules with no FG of ours and not yet sent to R&D
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
@@ -83,7 +84,7 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
     return [...m.values()];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [demand, data.links, data.locations, data.schedules, data.lines]);
-  const newParts = allNew.filter((n) => (!cf || n.customer_id === cf) && okModel(linkModel.get(n.customer_id + "|" + partKey(n.part)))).sort((a, b) => byCust(a.customer_id, b.customer_id) || a.part.localeCompare(b.part));
+  const newParts = allNew.filter((n) => (!cf || n.customer_id === cf) && okModel([n.desc])).sort((a, b) => byCust(a.customer_id, b.customer_id) || a.part.localeCompare(b.part));
   const firstNeed = (n: (typeof allNew)[number]) => [...n.need].filter(([m, q]) => m >= nowM && q > 0).sort((a, b) => a[0] - b[0])[0];
 
   const sendRnd = (list: typeof newParts) =>
@@ -100,17 +101,16 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
       if (r.ok) router.refresh();
     });
 
-  const models = [...new Set([...data.links.map((l) => l.model), ...fgs.map((f) => f.model)].filter((m): m is string => !!m?.trim()))].sort((a, b) => a.localeCompare(b));
-  const mCount = (m: string) =>
-    allNew.filter((n) => (linkModel.get(n.customer_id + "|" + partKey(n.part)) ?? "") === m).length + allWaiting.filter((l) => (l.model ?? "") === m).length + allDone.filter((f) => fgModel(f) === m).length;
-  // a part's model is kept on its customer part no.; an FG's on the FG
-  const setModel = (to: { link?: { customer_id: string; customer_part_no: string; description: string }; fg?: Fg }, model: string) =>
-    start(async () => {
-      const m = model.trim() || null;
-      const r = to.fg ? await saveRows("products", [{ id: to.fg.id, code: to.fg.code, name: to.fg.name, model: m }]) : await saveRows("customer_parts", [{ ...to.link!, model: m }]);
-      setMsg(r.ok ? (m ? `Model set: ${m}.` : "Model removed.") : "Error: " + r.error);
-      if (r.ok) router.refresh();
-    });
+  // the dropdown: every part name of the chosen customer (all customers when none), with how many parts carry it
+  const models = (() => {
+    const m = new Map<string, { label: string; n: number }>();
+    const add = (names: (string | null | undefined)[]) =>
+      [...new Set(names.map(nm).filter(Boolean))].forEach((k) => m.set(k, { label: m.get(k)?.label ?? names.find((x) => nm(x) === k)!.trim(), n: (m.get(k)?.n ?? 0) + 1 }));
+    allNew.filter((n) => !cf || n.customer_id === cf).forEach((n) => add([n.desc]));
+    allWaiting.filter((l) => !cf || l.customer_id === cf).forEach((l) => add([l.description]));
+    allDone.filter((f) => !cf || doneCust(f) === cf).forEach((f) => add(fgNames(f)));
+    return [...m].sort((a, b) => a[1].label.localeCompare(b[1].label));
+  })();
   const count = (id: string) => allNew.filter((n) => n.customer_id === id).length + allWaiting.filter((l) => l.customer_id === id).length + allDone.filter((f) => doneCust(f) === id).length;
 
 
@@ -243,25 +243,21 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
       <div className="card flex flex-wrap items-end gap-3 p-4">
         <label className="space-y-1 text-xs font-medium text-slate-600">
           Customer
-          <select className="input block min-w-64" value={cf} onChange={(x) => setCf(x.target.value)}>
+          <select className="input block min-w-64" value={cf} onChange={(x) => { setCf(x.target.value); setMf(""); }}>
             <option value="">All customers ({allNew.length + allWaiting.length + allDone.length})</option>
             {data.customers.filter((c) => count(c.id)).map((c) => <option key={c.id} value={c.id}>{c.name} ({count(c.id)})</option>)}
           </select>
         </label>
         <label className="space-y-1 text-xs font-medium text-slate-600">
           Model
-          <select className="input block min-w-48" value={mf} onChange={(x) => setMf(x.target.value)}>
-            <option value="">All models</option>
-            {models.map((m) => <option key={m} value={m}>{m} ({mCount(m)})</option>)}
-            <option value="-">No model yet ({mCount("")})</option>
+          <select className="input block min-w-72 max-w-md" value={mf} onChange={(x) => setMf(x.target.value)}>
+            <option value="">All models ({models.length})</option>
+            {models.map(([k, m]) => <option key={k} value={k}>{m.label} ({m.n})</option>)}
           </select>
         </label>
         {(cf || mf) && <button className="btn" onClick={() => { setCf(""); setMf(""); }}>Show all</button>}
         <p className="pb-2 text-xs text-slate-500">Lists below are sorted customer-wise.</p>
       </div>
-      <datalist id="model-list">
-        {models.map((m) => <option key={m} value={m} />)}
-      </datalist>
       <datalist id="part-list">
         {parts.map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}
       </datalist>
@@ -299,7 +295,6 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
                         <span className="whitespace-nowrap rounded-lg bg-rose-50 px-2 py-1 font-mono text-sm font-semibold text-rose-700 ring-1 ring-rose-200">{n.part}</span>
                         <span className="text-sm font-medium text-slate-800">{custName.get(n.customer_id)}</span>
                         {n.dev && <span className="chip bg-amber-100 text-amber-800">Development</span>}
-                        <ModelTag model={linkModel.get(n.customer_id + "|" + partKey(n.part))} disabled={pending} onSave={(m) => setModel({ link: { customer_id: n.customer_id, customer_part_no: n.part, description: n.desc } }, m)} />
                       </div>
                       <div className="mt-1.5 text-sm text-slate-700">{n.desc || <span className="text-slate-400">No description in the mail</span>}</div>
                       <div className="mt-1 text-xs text-slate-500">
@@ -339,7 +334,7 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
               <div className="flex flex-wrap items-center gap-3 px-5 py-3 text-sm">
                 <span className="rounded-lg bg-sky-50 px-2 py-1 font-mono text-xs font-semibold text-sky-800 ring-1 ring-sky-200">{l.customer_part_no}</span>
                 <div className="min-w-60 flex-1">
-                  <div className="flex flex-wrap items-center gap-2 font-medium text-slate-900">{l.description || "—"} <ModelTag model={l.model} disabled={pending} onSave={(m) => setModel({ link: { customer_id: l.customer_id, customer_part_no: l.customer_part_no, description: l.description ?? "" } }, m)} /></div>
+                  <div className="font-medium text-slate-900">{l.description || "—"}</div>
                   <div className="text-xs text-slate-500">{custName.get(l.customer_id)} · sent {l.rnd_sent_on} · {days(l.rnd_sent_on!)} days waiting · followed up {l.rnd_followups ?? 0}×{l.rnd_followup_on ? `, last ${l.rnd_followup_on}` : ""}</div>
                   {l.rnd_note && <div className="text-xs italic text-slate-600">R&amp;D said: “{l.rnd_note}”</div>}
                 </div>
@@ -385,7 +380,7 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
                         <div key={l.customer_id + l.customer_part_no}><span className="font-mono text-xs">{l.customer_part_no}</span> <span className="text-xs text-slate-500">{custName.get(l.customer_id) ?? f.customer}</span></div>
                       ))}
                     </td>
-                    <td className="px-3 py-2"><div className="font-mono text-xs font-semibold">{f.code}</div><div className="text-xs text-slate-600">{f.name}</div><Stage code={f.code} /> <ModelTag model={fgModel(f)} disabled={pending} onSave={(m) => setModel({ fg: f }, m)} />
+                    <td className="px-3 py-2"><div className="font-mono text-xs font-semibold">{f.code}</div><div className="text-xs text-slate-600">{f.name}</div><Stage code={f.code} />
                       {removals.filter((r) => r.product_id === f.id).map((r) => (
                         <div key={r.part_code + r.removed_on} className="mt-1 max-w-72 rounded-lg bg-rose-50 px-2 py-1 text-[11px] text-rose-900">
                           🗑 <span className="font-mono">{r.part_code}</span> {r.part_name} deleted {r.removed_on.split("-").reverse().join(".")}: <i>{r.reason}</i>
@@ -427,20 +422,3 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
   );
 }
 
-/** The part's model as a chip; click to type it (Enter or leaving the box saves, Esc cancels). */
-function ModelTag({ model, disabled, onSave }: { model?: string | null; disabled?: boolean; onSave: (m: string) => void }) {
-  const [v, setV] = useState<string | null>(null);
-  if (v === null)
-    return (
-      <button type="button" disabled={disabled} onClick={() => setV(model ?? "")} title="Vehicle / project model: click to change"
-        className={model ? "chip bg-indigo-50 text-indigo-800 ring-1 ring-indigo-200 hover:bg-indigo-100" : "chip bg-slate-100 text-slate-500 hover:bg-slate-200"}>
-        {model ? `🚗 ${model}` : "+ Model"}
-      </button>
-    );
-  const done = () => { if (v.trim() !== (model ?? "")) onSave(v); setV(null); };
-  return (
-    <input autoFocus list="model-list" className="input w-36 py-0.5 text-xs" placeholder="e.g. Sierra" value={v}
-      onChange={(e) => setV(e.target.value)} onBlur={done}
-      onKeyDown={(e) => { if (e.key === "Enter") done(); if (e.key === "Escape") setV(null); }} />
-  );
-}
