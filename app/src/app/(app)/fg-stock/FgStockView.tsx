@@ -52,20 +52,31 @@ export function FgStockView({ products, stock }: { products: P[]; stock: Row[] }
         await wb.xlsx.load(await f.arrayBuffer());
         rows = wb.worksheets.flatMap((ws) => sheetToRows(ws));
       } else if (/\.(csv|txt)$/i.test(f.name)) {
-        const { parseCsv } = await import("@/lib/stock-file");
-        rows = parseCsv(await f.text());
+        rows = (await import("@/lib/stock-file")).parseCsv(await f.text());
       } else return setMsg("Drop the stock list as Excel (.xlsx) or CSV.");
     } catch (e) {
       return setMsg("Could not read " + f.name + ": " + String(e));
     }
-    const out = rows.flatMap((r) => {
+    // SAP MB52 etc.: a heading row names the qty column ("Unrestricted", "Closing qty" ...); without one, the last number in the row
+    const { guessMapping } = await import("@/lib/stock-file");
+    const head = rows.slice(0, 20).map((r) => guessMapping(r as never).store).find((c) => c != null);
+    const numOf = (c: unknown) => (typeof c === "number" ? c : Number(String(c ?? "").replace(/,/g, "").trim()));
+    // one FG has many rows (batches, storage locations): added together; rejection / scrap / blocked rows are not stock
+    const sum = new Map<string, number>();
+    let lines = 0, skipped = 0;
+    for (const r of rows) {
       const code = r.map((c) => String(c ?? "").trim()).find((c) => byCode.has(key(c)));
-      const qty = r.map((c) => (typeof c === "number" ? c : Number(String(c ?? "").replace(/,/g, "").trim()))).filter((n, i) => String(r[i] ?? "").trim() !== "" && Number.isFinite(n)).at(-1);
-      return code && qty != null ? [`${code}\t${qty}`] : [];
-    });
-    if (!out.length) return setMsg(`No FG code of ours found in ${f.name}.`);
-    setPaste(out.join("\n"));
-    setMsg(`Read ${out.length} FG${out.length > 1 ? "s" : ""} from ${f.name}: check them below, then Save.`);
+      if (!code) continue;
+      if (r.some((c) => typeof c === "string" && /reject|scrap|block/i.test(c))) { skipped++; continue; }
+      const qty = head != null ? numOf(r[head]) : r.map(numOf).filter((n, i) => String(r[i] ?? "").trim() !== "" && Number.isFinite(n)).at(-1);
+      if (qty == null || !Number.isFinite(qty)) continue;
+      const k = byCode.get(key(code))!.code;
+      sum.set(k, (sum.get(k) ?? 0) + qty);
+      lines++;
+    }
+    if (!sum.size) return setMsg(`No FG code of ours found in ${f.name}.`);
+    setPaste([...sum].map(([c, q]) => `${c}\t${Math.round(q * 1000) / 1000}`).join("\n"));
+    setMsg(`Read ${f.name}: ${lines} rows → ${sum.size} FG${sum.size > 1 ? "s" : ""} (rows of the same FG added together${head != null ? `, qty from the "${String(rows.find((r) => guessMapping(r as never).store === head)![head])}" column` : ""}${skipped ? `, ${skipped} rejection / blocked rows left out` : ""}). Check them below, then Save.`);
   };
 
   const changed = Object.entries(edit).filter(([id, v]) => v.trim() !== "" && Number(v) !== Number(have.get(id)?.qty ?? NaN));
@@ -74,8 +85,12 @@ export function FgStockView({ products, stock }: { products: P[]; stock: Row[] }
   // pasted from Excel: FG code <tab> qty, one per line
   const pasted = (paste ?? "").split(/\r?\n/).map((l) => l.split(/\t|\s{2,}/).map((c) => c.trim())).filter((c) => c[0]);
   const found = pasted.map((c) => ({ c, p: byCode.get(key(c[0])), qty: Number((c[c.length - 1] ?? "").replace(/,/g, "")) }));
-  const ok = found.filter((f) => f.p && f.c.length > 1 && f.qty >= 0);
-  const miss = found.filter((f) => !ok.includes(f));
+  const okLines = found.filter((f) => f.p && f.c.length > 1 && f.qty >= 0);
+  const okSum = new Map<string, (typeof okLines)[number]>();
+  okLines.forEach((f) => okSum.set(f.p!.id, { ...f, qty: (okSum.get(f.p!.id)?.qty ?? 0) + f.qty }));
+  const ok = [...okSum.values()]; // one per FG: repeated lines added together
+  const dup = okLines.length - ok.length;
+  const miss = found.filter((f) => !okLines.includes(f));
 
   return (
     <div className="space-y-4">
@@ -120,7 +135,7 @@ export function FgStockView({ products, stock }: { products: P[]; stock: Row[] }
             <textarea className="input h-32 w-full font-mono text-xs" value={paste} onChange={(e) => setPaste(e.target.value)} placeholder={"FG-TM-E2TV11044\t1200\nFG-TM-E2TV19089\t850"} />
             {pasted.length > 0 && (
               <div className="text-xs">
-                <b className="text-brand-700">{ok.length} found</b>
+                <b className="text-brand-700">{ok.length} FG found</b>{dup > 0 && <span className="text-slate-500"> ({okLines.length} lines, repeated FGs added together)</span>}
                 {miss.length > 0 && <span className="text-rose-700"> · {miss.length} not matched: {miss.map((m) => m.c.join(" ")).join(" | ")}</span>}
               </div>
             )}
