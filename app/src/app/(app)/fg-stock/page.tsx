@@ -6,7 +6,7 @@ export default async function FgStock() {
   const [{ data: products }, { data: stock }, { data: remarks }] = await Promise.all([
     sb.from("products").select("id, code, name, customer").eq("active", true).order("code"),
     sb.from("fg_stock").select("product_id, kind, qty, as_on"),
-    sb.from("stock_remarks").select("code, remark, updated_at").order("updated_at", { ascending: false }),
+    sb.from("stock_remarks").select("code, remark, updated_at, kind, due_on, our_code").order("updated_at", { ascending: false }),
   ]);
   return (
     <div className="space-y-4">

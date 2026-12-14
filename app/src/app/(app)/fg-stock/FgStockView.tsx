@@ -9,15 +9,22 @@ type Kind = "fg" | "wip" | "disp";
 const LABEL = { fg: "FG stock", wip: "WIP (in production)", disp: "Dispatched this month" };
 const QTY = { fg: "FG qty", wip: "WIP qty", disp: "Dispatched qty" };
 type P = { id: string; code: string; name: string; customer: string | null };
-export type Remark = { code: string; remark: string; updated_at: string };
-/** one stock row of a dropped file: its code as written, ours if we have it, qty, storage location */
-type Line = { code: string; our: P | null; qty: number; loc: string };
+export type Remark = { code: string; remark: string; updated_at: string; kind: "note" | "move" | "rfg_add"; due_on: string | null; our_code: string | null };
+/** one stock row of a dropped file: its code as written, ours, qty, storage location.
+ *  how: same = our code; move = SAP has the FG code, ours is still RFG (taken into the RFG, needs a promise to move);
+ *  rfg = the file's RFG code of an FG of ours (taken only when ticked, with a comment) */
+type Line = { code: string; our: P | null; qty: number; loc: string; how: "same" | "move" | "rfg" };
 type Read = { file: string; col: string | null; lines: Line[] };
 const BAD_LOC = /reject|scrap|block/i;
 
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 const dmy = (d: string) => d.split("-").reverse().join(".");
 const key = (s: string) => s.toUpperCase().replace(/^'/, "").replace(/[^A-Z0-9]/g, "");
+const core = (c: string) => key(c).replace(/^R?FG/, ""); // FG-ADT-6153370-LH and RFG-ADT-6153370-LH → ADT6153370LH
+const isRfg = (c: string) => /^RFG/.test(key(c));
+const DAYS = [1, 2, 3, 4, 5, 7, 10, 15];
+const addDays = (n: number) => new Date(Date.parse(today()) + n * 864e5).toISOString().slice(0, 10);
+const daysTo = (d: string) => Math.round((Date.parse(d) - Date.parse(today())) / 864e5);
 
 export function FgStockView({ products, stock, remarks }: { products: P[]; stock: Row[]; remarks: Remark[] }) {
   const router = useRouter();
@@ -31,6 +38,7 @@ export function FgStockView({ products, stock, remarks }: { products: P[]; stock
   const [read, setRead] = useState<Read | null>(null); // last dropped file
   const [locs, setLocs] = useState<Set<string>>(new Set()); // storage locations counted
   const [showMiss, setShowMiss] = useState(false);
+  const [addRfg, setAddRfg] = useState<Set<string>>(new Set()); // file RFG codes ticked to add to our FG
 
   const have = new Map(stock.filter((s) => s.kind === kind).map((s) => [s.product_id, s]));
   const byCode = new Map(products.map((p) => [key(p.code), p]));
@@ -50,11 +58,12 @@ export function FgStockView({ products, stock, remarks }: { products: P[]; stock
     });
 
   // the file's rows of the chosen storage locations, added up per FG → the paste box
-  const apply = (r: Read, use: Set<string>) => {
+  const apply = (r: Read, use: Set<string>, add: Set<string> = addRfg) => {
     const sum = new Map<string, number>();
     let n = 0;
-    for (const l of r.lines) if (l.our && use.has(l.loc)) { sum.set(l.our.code, (sum.get(l.our.code) ?? 0) + l.qty); n++; }
+    for (const l of r.lines) if (l.our && use.has(l.loc) && (l.how !== "rfg" || add.has(l.code))) { sum.set(l.our.code, (sum.get(l.our.code) ?? 0) + l.qty); n++; }
     setLocs(use);
+    setAddRfg(add);
     setPaste([...sum].map(([c, q]) => `${c}\t${Math.round(q * 1000) / 1000}`).join("\n"));
     setMsg(sum.size ? `Read ${r.file}: ${n} rows → ${sum.size} FG${sum.size > 1 ? "s" : ""} (rows of the same FG added together${r.col ? `, qty from the "${r.col}" column` : ""}). Check them below, then Save.` : `No FG of ours in the chosen storage locations of ${r.file}.`);
   };
@@ -87,40 +96,57 @@ export function FgStockView({ products, stock, remarks }: { products: P[]; stock
     for (const r of rows.slice(h + 1)) {
       let code = m.code != null ? txt(r[m.code]) : r.map(txt).find((c) => byCode.has(key(c))) ?? "";
       if (!code) continue;
-      const our = byCode.get(key(code)) ?? null;
+      let our = byCode.get(key(code)) ?? null;
+      let how: Line["how"] = "same";
       // a code we don't have counts only if it is an FG: FG… / RFG… or SAP material type ZFG… / FERT
       if (!our && !(/^R?FG/i.test(code) || r.some((c) => /^(Z?S?FG\w*|FERT)$/i.test(txt(c))))) continue;
       if (our) code = our.code;
+      else {
+        // same part under the other code: FG in SAP but RFG with us (move), or RFG in SAP while ours is FG (rfg)
+        const alt = core(code) ? products.find((p) => core(p.code) === core(code)) : undefined;
+        if (alt && !isRfg(code) && isRfg(alt.code)) [our, how] = [alt, "move"];
+        if (alt && isRfg(code) && !isRfg(alt.code)) [our, how] = [alt, "rfg"];
+      }
       const qty = m.store != null ? numOf(r[m.store]) : r.map(numOf).filter((n, i) => txt(r[i]) !== "" && Number.isFinite(n)).at(-1);
       if (qty == null || !Number.isFinite(qty)) continue;
       // without a storage location column, a row saying rejection / scrap / blocked is left out
       const loc = locCol != null ? txt(r[locCol]) || "(blank)" : r.some((c) => typeof c === "string" && BAD_LOC.test(c)) ? "Rejection / blocked" : "";
-      lines.push({ code, our, qty, loc });
+      lines.push({ code, our, qty, loc, how });
     }
     if (!lines.length) return setMsg(`No FG code found in ${f.name}.`);
     const r: Read = { file: f.name, col: m.store != null ? head[m.store] : null, lines };
     const all = [...new Set(lines.map((l) => l.loc))];
     // FG stock = the Despatch store only (not Pre Despatch, production, quality, rejection); WIP / dispatched: all but rejection
     const despatch = all.filter((x) => /^(despatch|dispatch)$/i.test(x));
-    apply(r, new Set(kind === "fg" && despatch.length ? despatch : all.filter((x) => !BAD_LOC.test(x))));
+    const use = new Set(kind === "fg" && despatch.length ? despatch : all.filter((x) => !BAD_LOC.test(x)));
+    apply(r, use, new Set());
     setRead(r);
-    if (lines.some((l) => !l.our)) setShowMiss(true);
+    if (lines.some((l) => use.has(l.loc) && l.qty && (!l.our || l.how !== "same"))) setShowMiss(true);
   };
 
   // FG codes in the file that we don't have: what our system calls them (FG… ↔ RFG…), qty left out, remark
   const remarkOf = new Map(remarks.map((x) => [key(x.code), x]));
-  const core = (c: string) => key(c).replace(/^R?FG/, "");
+  const group = (how: Line["how"]) => {
+    const g = new Map<string, { code: string; our: P; qty: number }>();
+    for (const l of read?.lines ?? []) if (l.our && l.how === how && locs.has(l.loc)) g.set(l.code, { code: l.code, our: l.our, qty: (g.get(l.code)?.qty ?? 0) + l.qty });
+    return [...g.values()].filter((x) => x.qty > 0).sort((a, b) => b.qty - a.qty);
+  };
+  const moves = group("move"); // taken into our RFG: each needs a promise to change RFG → FG
+  const needPromise = moves.filter((x) => !remarkOf.get(key(x.code))?.due_on);
+  const fgQtyOf = (id: string) => (read?.lines ?? []).filter((l) => l.our?.id === id && l.how === "same" && locs.has(l.loc)).reduce((a, l) => a + l.qty, 0);
+  const rfgs = group("rfg").map((x) => ({ ...x, fgQty: fgQtyOf(x.our.id) })); // RFG stock of an FG of ours: only when ticked
   const missing = read
     ? [...read.lines.filter((l) => !l.our).reduce((mm, l) => mm.set(l.code, (mm.get(l.code) ?? 0) + (locs.has(l.loc) ? l.qty : 0)), new Map<string, number>())].map(([code, qty]) => ({
         code, qty, ours: products.find((p) => core(p.code) === core(code) && core(code) !== ""),
       })).sort((a, b) => b.qty - a.qty) // biggest qty left out first
     : [];
-  const saveRemark = (code: string, remark: string) =>
+  const saveRemark = (code: string, remark: string, extra: Partial<Remark> = {}) =>
     start(async () => {
-      const r = remark.trim() ? await saveRows("stock_remarks", [{ code, remark: remark.trim(), updated_at: new Date().toISOString() }]) : await deleteRows("stock_remarks", [{ code }]);
-      setMsg(r.ok ? (remark.trim() ? `Remark saved for ${code}.` : `Remark removed for ${code}.`) : "Error: " + r.error);
+      const r = remark.trim() ? await saveRows("stock_remarks", [{ code, remark: remark.trim(), kind: "note", due_on: null, our_code: null, ...extra, updated_at: new Date().toISOString() }]) : await deleteRows("stock_remarks", [{ code }]);
+      setMsg(r.ok ? (remark.trim() ? `Saved for ${code}.` : `Removed for ${code}.`) : "Error: " + r.error);
       if (r.ok) router.refresh();
     });
+  const promises = remarks.filter((x) => x.kind === "move" && x.due_on).sort((a, b) => a.due_on!.localeCompare(b.due_on!));
 
   const changed = Object.entries(edit).filter(([id, v]) => v.trim() !== "" && Number(v) !== Number(have.get(id)?.qty ?? NaN));
   const bad = changed.filter(([, v]) => !(Number(v) >= 0));
@@ -137,6 +163,25 @@ export function FgStockView({ products, stock, remarks }: { products: P[]; stock
 
   return (
     <div className="space-y-4">
+      {promises.length > 0 && (
+        <div className="space-y-1.5 rounded-2xl border-2 border-rose-300 bg-rose-50 p-3">
+          <div className="text-sm font-bold text-rose-800">⏰ Promised: change RFG → FG ({promises.length})</div>
+          {promises.map((x) => {
+            const d = daysTo(x.due_on!);
+            const done = !!byCode.get(key(x.code)); // our code is now the FG code of SAP
+            return (
+              <div key={x.code} className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-3 py-1.5 text-sm ${done ? "bg-emerald-50 text-emerald-800" : d < 0 ? "bg-rose-600 text-white" : "bg-white text-rose-800 ring-1 ring-rose-200"}`}>
+                <b className="font-mono">{x.our_code}</b> → <b className="font-mono">{x.code}</b>
+                <span>{done ? "✓ done: the FG code is in our system now" : d < 0 ? `OVERDUE by ${-d} day${d === -1 ? "" : "s"} (was due ${dmy(x.due_on!)})` : d === 0 ? "due TODAY" : `in ${d} day${d === 1 ? "" : "s"} · by ${dmy(x.due_on!)}`}</span>
+                <span className={`min-w-0 flex-1 truncate text-xs ${done || d < 0 ? "" : "text-rose-700"}`} title={x.remark}>“{x.remark}”</span>
+                <button type="button" className={`rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ${d < 0 && !done ? "ring-white/60 hover:bg-rose-700" : "ring-current hover:bg-white/60"}`} disabled={pending} onClick={() => saveRemark(x.code, "")}>
+                  {done ? "Remove" : "Done ✓"}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         {(["fg", "wip", "disp"] as const).map((k) => (
           <button key={k} type="button" onClick={() => { setKind(k); setEdit({}); setPaste(null); setRead(null); setMsg(""); }}
@@ -190,9 +235,9 @@ export function FgStockView({ products, stock, remarks }: { products: P[]; stock
                   </div>
                 </>
               ) : null}
-              {missing.length > 0 && (
+              {moves.length + rfgs.length + missing.length > 0 && (
                 <button type="button" className="chip bg-rose-100 text-rose-800 ring-1 ring-rose-200 hover:bg-rose-200" onClick={() => setShowMiss(true)}>
-                  ⚠ {missing.length} FG code{missing.length > 1 ? "s" : ""} in the file not in our system: see and add a remark
+                  ⚠ Check {[moves.length && `${moves.length} FG in SAP / RFG with us`, rfgs.length && `${rfgs.length} RFG stock also available`, missing.length && `${missing.length} not in our system`].filter(Boolean).join(" · ")}
                 </button>
               )}
             </div>
@@ -208,7 +253,12 @@ export function FgStockView({ products, stock, remarks }: { products: P[]; stock
                 {miss.length > 0 && <span className="text-rose-700"> · {miss.length} not matched: {miss.map((m) => m.c.join(" ")).join(" | ")}</span>}
               </div>
             )}
-            <button type="button" className="btn-primary" disabled={pending || !ok.length}
+            {needPromise.length > 0 && (
+              <button type="button" className="block text-left text-xs font-semibold text-rose-700 underline" onClick={() => setShowMiss(true)}>
+                ⛔ {needPromise.length} part{needPromise.length > 1 ? "s are" : " is"} FG in SAP but RFG with us: give the date you will change RFG → FG before saving
+              </button>
+            )}
+            <button type="button" className="btn-primary" disabled={pending || !ok.length || needPromise.length > 0}
               onClick={() => save(ok.map((f) => ({ product_id: f.p!.id, qty: f.qty })), `Saved ${label} for ${ok.length} FGs from Excel${miss.length ? `, ${miss.length} not matched` : ""}.`)}>
               Save {ok.length} from Excel
             </button>
@@ -240,13 +290,13 @@ export function FgStockView({ products, stock, remarks }: { products: P[]; stock
           </table>
         </div>
       </div>
-      {remarks.length > 0 && (
+      {remarks.some((x) => x.kind !== "move") && (
         <div className="card p-4">
-          <h2 className="mb-2 font-semibold text-slate-900">Remarks: codes from stock files not in our system</h2>
+          <h2 className="mb-2 font-semibold text-slate-900">Remarks on stock-file codes</h2>
           <div className="space-y-1.5">
-            {remarks.map((x) => (
+            {remarks.filter((x) => x.kind !== "move").map((x) => (
               <div key={x.code} className="flex flex-wrap items-center gap-3 text-sm">
-                <span className="w-56 font-mono text-xs font-semibold">{x.code}</span>
+                <span className="w-56 font-mono text-xs font-semibold">{x.code}{x.kind === "rfg_add" && <span className="ml-1 chip bg-amber-100 text-amber-800">RFG added to {x.our_code}</span>}</span>
                 <RemarkBox key={x.remark} code={x.code} value={x.remark} disabled={pending} onSave={saveRemark} />
                 <span className="text-xs text-slate-400">{new Date(x.updated_at).toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata" }).replace(/\//g, ".")}</span>
               </div>
@@ -255,33 +305,90 @@ export function FgStockView({ products, stock, remarks }: { products: P[]; stock
         </div>
       )}
 
-      {showMiss && missing.length > 0 && (
+      {showMiss && moves.length + rfgs.length + missing.length > 0 && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 p-4" onClick={() => setShowMiss(false)}>
-          <div className="max-h-[85vh] w-full max-w-4xl overflow-auto rounded-2xl bg-white p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+          <div className="max-h-[88vh] w-full max-w-5xl space-y-5 overflow-auto rounded-2xl bg-white p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-semibold text-slate-900">⚠ {missing.length} FG code{missing.length > 1 ? "s" : ""} in {read?.file} not in our system</h2>
-                <p className="text-sm text-slate-500">Their qty is <b>not</b> taken into {label}. If the FG is in mass production but ours is still RFG…, change our code to FG… (FG masters), then drop the file again.</p>
-              </div>
+              <h2 className="text-lg font-semibold text-slate-900">Check the FG codes of {read?.file}</h2>
               <button type="button" className="btn" onClick={() => setShowMiss(false)}>Close</button>
             </div>
-            <table className="mt-3 w-full text-sm">
-              <thead><tr className="border-b text-left text-xs text-slate-500"><th className="py-2 pr-3">Code in the file</th><th className="pr-3 text-right">Qty left out</th><th className="pr-3">In our system</th><th>Remark</th></tr></thead>
-              <tbody>
-                {missing.map((x) => (
-                  <tr key={x.code} className="border-b border-slate-100 align-top">
-                    <td className="py-2 pr-3 font-mono text-xs font-semibold">{x.code}</td>
-                    <td className="py-2 pr-3 text-right tabular-nums">{fmt(x.qty)}</td>
-                    <td className="py-2 pr-3 text-xs">
-                      {x.ours ? (
-                        <>as <b className="font-mono">{x.ours.code}</b> <span className={`chip ${/^RFG/i.test(x.ours.code) ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800"}`}>{/^RFG/i.test(x.ours.code) ? "Development" : "Mass production"}</span><div className="text-slate-500">{x.ours.name}</div></>
-                      ) : <span className="chip bg-rose-100 text-rose-700">Not in our system</span>}
-                    </td>
-                    <td className="py-2"><RemarkBox key={remarkOf.get(key(x.code))?.remark ?? ""} code={x.code} value={remarkOf.get(key(x.code))?.remark ?? ""} disabled={pending} onSave={saveRemark} /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+
+            {moves.length > 0 && (
+              <section>
+                <h3 className="font-semibold text-rose-800">⛔ {moves.length} part{moves.length > 1 ? "s are" : " is"} FG in SAP, but RFG (development) with us</h3>
+                <p className="text-sm text-slate-500">Their stock <b>is taken into our RFG</b>. Promise when you will change our code RFG → FG (R&amp;D page): it shows in red at the top of this page until done. Save is blocked until each has a date.</p>
+                <table className="mt-2 w-full text-sm">
+                  <thead><tr className="border-b text-left text-xs text-slate-500"><th className="py-2 pr-3">Code in SAP</th><th className="pr-3 text-right">Qty taken</th><th className="pr-3">Ours (taken into)</th><th>I will change it to FG in…</th></tr></thead>
+                  <tbody>
+                    {moves.map((x) => {
+                      const p = remarkOf.get(key(x.code));
+                      return (
+                        <tr key={x.code} className="border-b border-slate-100 align-top">
+                          <td className="py-2 pr-3 font-mono text-xs font-semibold">{x.code}</td>
+                          <td className="py-2 pr-3 text-right tabular-nums">{fmt(x.qty)}</td>
+                          <td className="py-2 pr-3 text-xs"><b className="font-mono">{x.our.code}</b> <span className="chip bg-amber-100 text-amber-800">Development</span><div className="text-slate-500">{x.our.name}</div></td>
+                          <td className="py-2">
+                            <PromiseBox key={p?.updated_at ?? ""} current={p?.kind === "move" ? p : undefined} disabled={pending}
+                              onSave={(days, note) => saveRemark(x.code, note.trim() || `I will change ${x.our.code} to FG in ${days} days`, { kind: "move", due_on: addDays(days), our_code: x.our.code })} />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </section>
+            )}
+
+            {rfgs.length > 0 && (
+              <section>
+                <h3 className="font-semibold text-amber-800">⚠ {rfgs.length} FG{rfgs.length > 1 ? "s have" : " has"} RFG stock available too</h3>
+                <p className="text-sm text-slate-500">Only the FG stock is taken. RFG (development, before PPAP) goes to the customer only with their approval / deviation: to add it, write why and tick.</p>
+                <table className="mt-2 w-full text-sm">
+                  <thead><tr className="border-b text-left text-xs text-slate-500"><th className="py-2 pr-3">Our FG</th><th className="pr-3 text-right">FG stock</th><th className="pr-3">RFG code in SAP</th><th className="pr-3 text-right">RFG stock</th><th>Add RFG to FG (comment compulsory)</th></tr></thead>
+                  <tbody>
+                    {rfgs.map((x) => {
+                      const c = remarkOf.get(key(x.code));
+                      return (
+                        <tr key={x.code} className="border-b border-slate-100 align-top">
+                          <td className="py-2 pr-3 text-xs"><b className="font-mono">{x.our.code}</b><div className="text-slate-500">{x.our.name}</div></td>
+                          <td className="py-2 pr-3 text-right tabular-nums">{fmt(x.fgQty)}</td>
+                          <td className="py-2 pr-3 font-mono text-xs font-semibold">{x.code}</td>
+                          <td className="py-2 pr-3 text-right font-semibold tabular-nums text-amber-700">{fmt(x.qty)}</td>
+                          <td className="py-2">
+                            <AddRfg key={c?.updated_at ?? ""} comment={c?.kind === "rfg_add" ? c.remark : ""} on={addRfg.has(x.code)} disabled={pending}
+                              onChange={(on, comment) => {
+                                const n = new Set(addRfg);
+                                if (on) n.add(x.code); else n.delete(x.code);
+                                if (read) apply(read, locs, n);
+                                if (on && comment !== (c?.remark ?? "")) saveRemark(x.code, comment, { kind: "rfg_add", our_code: x.our.code });
+                              }} />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </section>
+            )}
+
+            {missing.length > 0 && (
+              <section>
+                <h3 className="font-semibold text-slate-900">{missing.length} FG code{missing.length > 1 ? "s" : ""} not in our system</h3>
+                <p className="text-sm text-slate-500">Their qty is <b>not</b> taken into {label}.</p>
+                <table className="mt-2 w-full text-sm">
+                  <thead><tr className="border-b text-left text-xs text-slate-500"><th className="py-2 pr-3">Code in the file</th><th className="pr-3 text-right">Qty left out</th><th>Remark</th></tr></thead>
+                  <tbody>
+                    {missing.map((x) => (
+                      <tr key={x.code} className="border-b border-slate-100 align-top">
+                        <td className="py-2 pr-3 font-mono text-xs font-semibold">{x.code}</td>
+                        <td className="py-2 pr-3 text-right tabular-nums">{fmt(x.qty)}</td>
+                        <td className="py-2"><RemarkBox key={remarkOf.get(key(x.code))?.remark ?? ""} code={x.code} value={remarkOf.get(key(x.code))?.remark ?? ""} disabled={pending} onSave={saveRemark} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+            )}
           </div>
         </div>
       )}
@@ -296,6 +403,42 @@ function RemarkBox({ code, value, disabled, onSave }: { code: string; value: str
     <div className="flex min-w-0 flex-1 gap-2">
       <input className="input min-w-0 flex-1 py-1 text-xs" placeholder="e.g. moved to mass production, change RFG → FG" value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === "Enter" && v !== value && onSave(code, v)} />
       <button type="button" className="btn py-1 text-xs" disabled={disabled || v === value} onClick={() => onSave(code, v)}>Save</button>
+    </div>
+  );
+}
+
+/** The promise for a part that is FG in SAP but RFG with us: days (dropdown) + a small own comment. */
+function PromiseBox({ current, disabled, onSave }: { current?: Remark; disabled?: boolean; onSave: (days: number, note: string) => void }) {
+  const [days, setDays] = useState(4);
+  const [note, setNote] = useState("");
+  const [open, setOpen] = useState(!current);
+  if (!open && current)
+    return (
+      <div className="text-xs">
+        <span className="font-semibold text-rose-700">by {dmy(current.due_on!)} ({daysTo(current.due_on!) < 0 ? `overdue ${-daysTo(current.due_on!)} days` : `${daysTo(current.due_on!)} days left`})</span>
+        <span className="text-slate-500"> · “{current.remark}”</span> <button type="button" className="underline" onClick={() => setOpen(true)}>change</button>
+      </div>
+    );
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+      <select className="input w-24 py-0.5 text-xs" value={days} onChange={(e) => setDays(Number(e.target.value))}>
+        {DAYS.map((d) => <option key={d} value={d}>{d} day{d > 1 ? "s" : ""}</option>)}
+      </select>
+      <input className="input w-36 py-0.5 text-[11px]" placeholder="own comment (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+      <button type="button" className="btn-primary py-0.5 text-xs" disabled={disabled} onClick={() => onSave(days, note)}>Promise</button>
+    </div>
+  );
+}
+
+/** Tick to add a part's RFG stock to its FG: only with a comment (why: customer approval, deviation no. ...). */
+function AddRfg({ comment, on, disabled, onChange }: { comment: string; on: boolean; disabled?: boolean; onChange: (on: boolean, comment: string) => void }) {
+  const [c, setC] = useState(comment);
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+      <input className="input w-56 py-0.5 text-xs" placeholder="Why? e.g. customer deviation no. 123" value={c} onChange={(e) => setC(e.target.value)} disabled={on} />
+      <label className={`flex items-center gap-1 rounded-md px-2 py-1 font-semibold ring-1 ${on ? "bg-amber-100 text-amber-900 ring-amber-300" : "text-slate-600 ring-slate-200"} ${!c.trim() && !on ? "opacity-50" : ""}`}>
+        <input type="checkbox" checked={on} disabled={disabled || (!c.trim() && !on)} onChange={(e) => onChange(e.target.checked, c.trim())} /> Add RFG to FG
+      </label>
     </div>
   );
 }
