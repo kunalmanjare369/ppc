@@ -77,6 +77,10 @@ export function FgStockView({ products, stock, remarks, poRate = {}, monthly = f
   const age = (d: string) => Math.round((Date.parse(today()) - Date.parse(d)) / 864e5);
   // stock older than 2 days is out of date
   const KINDS: Kind[] = monthly ? ["fg", "wip", "wh", "tr"] : ["fg", "wip"];
+  // all kinds of this page added up per FG (the Total qty / Total value columns)
+  const qtyByKind = new Map(stock.map((s) => [s.product_id + "|" + s.kind, Number(s.qty)]));
+  const qtyOf = (id: string, k: Kind) => qtyByKind.get(id + "|" + k) ?? 0;
+  const totQty = (id: string) => KINDS.reduce((a, k) => a + qtyOf(id, k), 0);
   const STALE = monthly ? 21 : 2; // daily: 2 days; monthly (uploaded ~1st and ~20th): 3 weeks
   const stale = (d: string) => age(d) > STALE;
   const nStale = [...have.values()].filter((s) => stale(s.as_on)).length;
@@ -364,7 +368,9 @@ export function FgStockView({ products, stock, remarks, poRate = {}, monthly = f
 
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
-            <thead><tr className="text-left text-xs text-slate-500"><th className="py-2 pr-3">FG code</th><th className="pr-3">Name</th><th className="pr-3">Customer</th><th className="pr-3 text-right">{QTY[kind]}</th><th className="pr-3 text-right">Price ₹ / pc</th><th className="pr-3 text-right">Value ₹</th></tr></thead>
+            <thead><tr className="text-left text-xs text-slate-500"><th className="py-2 pr-3">FG code</th><th className="pr-3">Name</th><th className="pr-3">Customer</th><th className="pr-3 text-right">{QTY[kind]}</th><th className="pr-3 text-right">Price ₹ / pc</th><th className="pr-3 text-right">Value ₹</th>
+              <th className="border-l border-slate-200 bg-slate-50 px-3 text-right" title={KINDS.map((k) => LABEL[k]).join(" + ")}>Total qty</th>
+              <th className="bg-slate-50 pr-3 text-right" title={KINDS.map((k) => LABEL[k]).join(" + ")}>Total value ₹</th></tr></thead>
             <tbody>
               {list.map((p) => {
                 const s = have.get(p.id);
@@ -390,10 +396,26 @@ export function FgStockView({ products, stock, remarks, poRate = {}, monthly = f
                       {s && priceOf(p) != null ? <span className="font-semibold text-slate-800">{inr(Number(s.qty) * priceOf(p)!)}</span> : <span className="text-slate-300">—</span>}
                       {s && stale(s.as_on) && <div className="text-[10px] font-semibold text-amber-700" title={"Stock as on " + dmy(s.as_on)}>⚠ {dmy(s.as_on)}</div>}
                     </td>
+                    <td className="border-l border-slate-200 bg-slate-50 px-3 text-right font-semibold tabular-nums text-slate-800" title={KINDS.map((k) => `${LABEL[k]}: ${fmt(qtyOf(p.id, k))}`).join("\n")}>
+                      {totQty(p.id) ? fmt(totQty(p.id)) : <span className="font-normal text-slate-300">—</span>}
+                    </td>
+                    <td className="bg-slate-50 pr-3 text-right font-semibold tabular-nums text-slate-900">
+                      {totQty(p.id) && priceOf(p) != null ? inr(totQty(p.id) * priceOf(p)!) : <span className="font-normal text-slate-300">—</span>}
+                    </td>
                   </tr>
                 );
               })}
             </tbody>
+            <tfoot>
+              <tr className="border-t-2 border-slate-300 font-semibold">
+                <td className="py-2 pr-3" colSpan={3}>Total{q ? " (search result)" : ""}: {list.filter((p) => totQty(p.id)).length} FGs with stock</td>
+                <td className="pr-3 text-right tabular-nums">{fmt(list.reduce((a, p) => a + Number(have.get(p.id)?.qty ?? 0), 0))}</td>
+                <td />
+                <td className="pr-3 text-right tabular-nums">{inr(list.reduce((a, p) => a + Number(have.get(p.id)?.qty ?? 0) * (priceOf(p) ?? 0), 0))}</td>
+                <td className="border-l border-slate-200 bg-slate-50 px-3 text-right tabular-nums">{fmt(list.reduce((a, p) => a + totQty(p.id), 0))}</td>
+                <td className="bg-slate-50 pr-3 text-right tabular-nums text-brand-800">{inr(list.reduce((a, p) => a + totQty(p.id) * (priceOf(p) ?? 0), 0))}</td>
+              </tr>
+            </tfoot>
           </table>
         </div>
       </div>
