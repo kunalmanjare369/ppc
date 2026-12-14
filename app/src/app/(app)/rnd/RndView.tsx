@@ -29,6 +29,7 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState("");
   const [cf, setCf] = useState(""); // customer filter
+  const [view, setView] = useState<"detail" | "list">("detail");
   const [mf, setMf] = useState(""); // model filter: a part name (customer's description or our FG name), "" = all
 
   const custName = new Map(data.customers.map((c) => [c.id, c.name]));
@@ -256,7 +257,17 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
           </select>
         </label>
         {(cf || mf) && <button className="btn" onClick={() => { setCf(""); setMf(""); }}>Show all</button>}
-        <p className="pb-2 text-xs text-slate-500">Lists below are sorted customer-wise.</p>
+        <div className="ml-auto space-y-1 text-xs font-medium text-slate-600">
+          View
+          <div className="flex rounded-xl bg-slate-100 p-1">
+            {(["detail", "list"] as const).map((v) => (
+              <button key={v} type="button" onClick={() => setView(v)}
+                className={`rounded-lg px-3 py-1.5 text-sm font-semibold ${view === v ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"}`}>
+                {v === "detail" ? "▤ Detailed" : "☰ List"}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
       <datalist id="part-list">
         {parts.map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}
@@ -271,6 +282,25 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
         <div className="card p-4"><div className="text-xs font-medium text-slate-500">Mass production (FG)</div><div className="mt-1 text-2xl font-bold text-brand-700">{done.filter((f) => fgStage(f.code) === "Mass production").length}</div></div>
       </div>
 
+      {view === "list" ? (
+        <RndList
+          onOpen={(customer_id, name) => { setCf(customer_id); setMf(nm(name)); setView("detail"); }}
+          rows={[
+            ...newParts.map((n) => {
+              const need = firstNeed(n);
+              return { tone: "rose", status: n.dev ? "New · development" : "New · not sent", customer_id: n.customer_id, no: n.part, name: n.desc, fg: "", info: need ? `${fmt(need[1])} needed in ${ymLabel(need[0])}` : [...n.where].join(", ") };
+            }),
+            ...waiting.map((l) => ({ tone: "sky", status: "With R&D", customer_id: l.customer_id, no: l.customer_part_no, name: l.description ?? "", fg: "", info: `sent ${l.rnd_sent_on} · ${days(l.rnd_sent_on!)} days · followed up ${l.rnd_followups ?? 0}×` })),
+            ...done.map((f) => ({
+              tone: fgStage(f.code) === "Development" ? "amber" : "brand", status: fgStage(f.code), customer_id: doneCust(f),
+              no: linksOf(f.id).map((l) => l.customer_part_no).join(", ") || f.customer_part_no || "—", name: f.name, fg: f.code,
+              info: f.bom ? `BOM ${f.bom} parts${f.ebom_ref ? " · " + f.ebom_ref : ""}` : "BOM missing",
+            })),
+          ]}
+          custName={custName}
+        />
+      ) : (
+        <>
       {newParts.length > 0 && (
         <div className="overflow-hidden rounded-2xl border border-rose-200 bg-white shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-rose-50 to-white px-5 py-4">
@@ -411,6 +441,8 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
           <p className="px-5 py-6 text-sm text-slate-500">No EBOM uploaded yet.</p>
         )}
       </div>
+        </>
+      )}
 
       {/* EBOM for a part not in the lists */}
       <div className="card space-y-3 p-4">
@@ -422,3 +454,34 @@ export function RndView({ data, fgs, parts, hasAi, pos, removals }: { data: Dema
   );
 }
 
+type ListRow = { tone: string; status: string; customer_id: string; no: string; name: string; fg: string; info: string };
+const TONE: Record<string, string> = { rose: "bg-rose-100 text-rose-700", sky: "bg-sky-100 text-sky-800", amber: "bg-amber-100 text-amber-800", brand: "bg-brand-100 text-brand-800" };
+
+/** Compact view: every part on one line; Details opens it in the detailed view. */
+function RndList({ rows, custName, onOpen }: { rows: ListRow[]; custName: Map<string, string>; onOpen: (customer_id: string, name: string) => void }) {
+  if (!rows.length) return <div className="card p-6 text-sm text-slate-500">Nothing matches the filter.</div>;
+  return (
+    <div className="card overflow-x-auto">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b border-slate-200 text-left text-xs text-slate-500">
+            <th className="px-4 py-2">Status</th><th className="px-3">Customer</th><th className="px-3">Customer part no.</th><th className="px-3">Part name</th><th className="px-3">Our FG</th><th className="px-3">Need / progress</th><th />
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={i} className="border-t border-slate-100 hover:bg-slate-50">
+              <td className="whitespace-nowrap px-4 py-2"><span className={`chip ${TONE[r.tone]}`}>{r.status}</span></td>
+              <td className="whitespace-nowrap px-3 text-xs text-slate-700">{custName.get(r.customer_id) ?? "—"}</td>
+              <td className="px-3 font-mono text-xs font-semibold">{r.no}</td>
+              <td className="px-3 text-slate-800">{r.name || <span className="text-slate-400">—</span>}</td>
+              <td className="whitespace-nowrap px-3 font-mono text-xs">{r.fg || <span className="text-slate-400">—</span>}</td>
+              <td className="px-3 text-xs text-slate-500">{r.info}</td>
+              <td className="px-3 text-right"><button type="button" className="btn whitespace-nowrap py-1 text-xs" onClick={() => onOpen(r.customer_id, r.name)}>Details →</button></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
