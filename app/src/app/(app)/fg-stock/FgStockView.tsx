@@ -54,6 +54,17 @@ export function FgStockView({ products, stock, remarks, poRate = {} }: { product
     const priced = rows.filter((s) => priceOf(byId.get(s.product_id)!) != null);
     return { pcs: rows.reduce((a, s) => a + Number(s.qty), 0), value: priced.reduce((a, s) => a + Number(s.qty) * priceOf(byId.get(s.product_id)!)!, 0), noPrice: rows.length - priced.length };
   };
+  // prices pasted from Excel: FG code <tab> price, one per line
+  const [pp, setPp] = useState<string | null>(null);
+  const ppLines = (pp ?? "").split(/\r?\n/).map((l) => l.split(/\t|\s{2,}/).map((c) => c.trim())).filter((c) => c[0]);
+  const ppOk = ppLines.map((c) => ({ p: byCode.get(key(c[0])), v: Number((c.at(-1) ?? "").replace(/[₹,\s]/g, "")) })).filter((x) => x.p && ppLines.length && x.v >= 0);
+  const ppMiss = ppLines.filter((c) => !byCode.get(key(c[0])) || c.length < 2).map((c) => c[0]);
+  const savePrices = () =>
+    start(async () => {
+      const r = await saveRows("products", [...new Map(ppOk.map((x) => [x.p!.id, { id: x.p!.id, code: x.p!.code, name: x.p!.name, price: x.v }])).values()]);
+      setMsg(r.ok ? `Prices saved for ${ppOk.length} FGs${ppMiss.length ? `, ${ppMiss.length} lines not matched` : ""}.` : "Error: " + r.error);
+      if (r.ok) { setPp(null); router.refresh(); }
+    });
   const savePrice = (p: P, v: string) =>
     start(async () => {
       const r = await saveRows("products", [{ id: p.id, code: p.code, name: p.name, price: v.trim() === "" ? null : Number(v) }]);
@@ -234,6 +245,7 @@ export function FgStockView({ products, stock, remarks, poRate = {} }: { product
             <input className="input block w-72" placeholder="FG code, name, customer…" value={q} onChange={(e) => setQ(e.target.value)} />
           </label>
           <button type="button" className="btn" onClick={() => setPaste(paste === null ? "" : null)}>📋 Paste from Excel</button>
+          <button type="button" className="btn" onClick={() => setPp(pp === null ? "" : null)}>₹ Paste prices</button>
           <span className="self-center text-xs text-slate-400">or drag and drop the Excel / CSV here</span>
           {changed.length > 0 && (
             <button type="button" className="btn-primary" disabled={pending || bad.length > 0}
@@ -245,6 +257,16 @@ export function FgStockView({ products, stock, remarks, poRate = {} }: { product
         </div>
         {msg && <div className="rounded-lg bg-slate-900 px-3 py-2 text-xs text-white" onClick={() => setMsg("")}>{msg}</div>}
 
+        {pp !== null && (
+          <div className="space-y-2 rounded-xl bg-slate-50 p-3">
+            <p className="text-sm text-slate-600">Copy two columns from Excel, <b>FG code</b> and <b>price per pc (₹)</b>, and paste here. A blank FG keeps its old price.</p>
+            <textarea className="input h-32 w-full font-mono text-xs" value={pp} onChange={(e) => setPp(e.target.value)} placeholder={"FG-TM-E2TV11044\t132.07\nFG-ADT-6153370-RH\t52.50"} />
+            {ppLines.length > 0 && (
+              <p className="text-xs text-slate-600"><b>{ppOk.length}</b> FG prices found{ppMiss.length > 0 && <span className="font-semibold text-amber-700"> · not matched: {ppMiss.slice(0, 8).join(", ")}{ppMiss.length > 8 ? " …" : ""}</span>}</p>
+            )}
+            <button type="button" className="btn-primary" disabled={pending || !ppOk.length} onClick={savePrices}>Save {ppOk.length} prices</button>
+          </div>
+        )}
         {paste !== null && read && (() => {
           const byLoc = new Map<string, { n: number; qty: number }>();
           read.lines.filter((l) => l.our).forEach((l) => byLoc.set(l.loc, { n: (byLoc.get(l.loc)?.n ?? 0) + 1, qty: (byLoc.get(l.loc)?.qty ?? 0) + l.qty }));
