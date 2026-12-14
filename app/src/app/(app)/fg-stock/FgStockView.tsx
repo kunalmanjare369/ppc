@@ -5,9 +5,9 @@ import { deleteRows, saveRows } from "@/app/actions";
 import { fmt } from "@/lib/format";
 
 export type Row = { product_id: string; kind: Kind; qty: number; as_on: string };
-type Kind = "fg" | "wip";
-const LABEL = { fg: "FG stock", wip: "WIP (in production)" };
-const QTY = { fg: "FG qty", wip: "WIP qty" };
+type Kind = "fg" | "wip" | "wh"; // wh: warehouse stock, monthly page only
+const LABEL = { fg: "FG stock", wip: "WIP (in production)", wh: "Warehouse stock" };
+const QTY = { fg: "FG qty", wip: "WIP qty", wh: "Warehouse qty" };
 type P = { id: string; code: string; name: string; customer: string | null; price?: number | null };
 export type Remark = { code: string; remark: string; updated_at: string; kind: "note" | "move" | "rfg_add"; due_on: string | null; our_code: string | null };
 /** one stock row of a dropped file: its code as written, ours, qty, storage location.
@@ -75,6 +75,7 @@ export function FgStockView({ products, stock, remarks, poRate = {}, monthly = f
   const label = LABEL[kind];
   const age = (d: string) => Math.round((Date.parse(today()) - Date.parse(d)) / 864e5);
   // stock older than 2 days is out of date
+  const KINDS: Kind[] = monthly ? ["fg", "wip", "wh"] : ["fg", "wip"];
   const STALE = monthly ? 21 : 2; // daily: 2 days; monthly (uploaded ~1st and ~20th): 3 weeks
   const stale = (d: string) => age(d) > STALE;
   const nStale = [...have.values()].filter((s) => stale(s.as_on)).length;
@@ -211,8 +212,8 @@ export function FgStockView({ products, stock, remarks, poRate = {}, monthly = f
           })}
         </div>
       )}
-      <div className="grid gap-3 sm:grid-cols-2">
-        {(["fg", "wip"] as Kind[]).map((k) => {
+      <div className={`grid gap-3 ${monthly ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
+        {KINDS.map((k) => {
           const w = worth(k);
           return (
             <button key={k} type="button" onClick={() => setKind(k)} className={`card p-4 text-left ${kind === k ? "ring-2 ring-emerald-600" : ""}`}>
@@ -224,10 +225,10 @@ export function FgStockView({ products, stock, remarks, poRate = {}, monthly = f
         })}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        {(["fg", "wip"] as const).map((k) => (
+        {KINDS.map((k) => (
           <button key={k} type="button" onClick={() => { setKind(k); setEdit({}); setPaste(null); setRead(null); setMsg(""); }}
             className={`rounded-xl px-4 py-2 text-sm font-semibold ${kind === k ? "bg-brand-800 text-white" : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"}`}>
-            {{ fg: "FG · ready", wip: "WIP · work in process" }[k]}
+            {{ fg: "FG · ready", wip: "WIP · work in process", wh: "Warehouse stock" }[k]}
           </button>
         ))}
         <span className="ml-2 text-sm text-slate-500">{label}: <b className="text-slate-900">{fmt(total)}</b> pcs in {have.size} FG{have.size === 1 ? "" : "s"}</span>
