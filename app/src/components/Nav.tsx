@@ -35,7 +35,7 @@ export function Icon({ name, className = "h-[18px] w-[18px]" }: { name: string; 
 }
 
 const SECTIONS: [string, [string, string, string][]][] = [
-  ["Planning", [["/", "Dashboard", "dash"], ["/requirements", "Customer requirements", "demand"], ["/requirements/upload", "Upload schedule", "mail"], ["/regular", "Regular parts", "regular"], ["/rnd", "R&D new parts", "rnd"], ["/today", "Today's plan", "today"], ["/plans", "Plans (S&OP)", "plans"], ["/daily", "Daily production", "daily"], ["/fg-stock", "Daily FG stock", "stock"], ["/fg-stock/monthly", "Monthly FG stock", "stock"]]],
+  ["Planning", [["/", "Dashboard", "dash"], ["/requirements", "Customer requirements", "demand"], ["/requirements/upload", "Upload schedule", "mail"], ["/regular", "Regular parts", "regular"], ["/rnd", "R&D new parts", "rnd"], ["/today", "Today's plan", "today"], ["/plans", "Plans (S&OP)", "plans"], ["/daily", "Daily production", "daily"], ["/fg-stock/monthly", "Monthly FG stock", "stock"], ["/fg-stock", "Daily FG stock", "stock"]]],
   ["Masters", [["/customers", "Customers & locations", "people"], ["/masters/companies", "Parts by company", "company"], ["/masters/products", "Products & BOM", "products"], ["/masters/parts", "Child parts", "parts"], ["/masters/lines", "Assembly lines", "lines"]]],
   ["Tools", [["/import", "Import Excel", "import"], ["/guide", "How it works", "guide"]]],
 ];
