@@ -27,14 +27,14 @@ export function SalesPlanner({ data, stock }: { data: PlanData; stock: { product
   const [note, setNote] = useState("");
   const [show, setShow] = useState({ ss: false, closing: true, days: true, excess: false });
   // two FG stock pages: monthly (opening stock for this calculation, ~1st / ~20th) and daily; monthly is used when there is one
-  const monthly = stock.filter((s) => s.kind === "mfg" || s.kind === "mwip" || s.kind === "mwh").map((s) => ({ ...s, kind: s.kind.slice(1) }));
+  const monthly = stock.filter((s) => s.kind === "mfg" || s.kind === "mwip" || s.kind === "mwh" || s.kind === "mtr").map((s) => ({ ...s, kind: s.kind.slice(1) }));
   const daily = stock.filter((s) => s.kind === "fg" || s.kind === "wip");
   const src = monthly.length ? { rows: monthly, name: "Monthly FG stock", days: 21 } : { rows: daily, name: "Daily FG stock", days: 2 };
   // freshness: entries out of date, and FGs with demand but no FG stock entered
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
   const age = (d: string) => Math.round((Date.parse(today) - Date.parse(d)) / 864e5);
   const old = src.rows.filter((s) => age(s.as_on) > src.days);
-  const hasFg = new Set(src.rows.filter((s) => s.kind === "fg" || s.kind === "wh").map((s) => s.product_id));
+  const hasFg = new Set(src.rows.filter((s) => s.kind === "fg" || s.kind === "wh" || s.kind === "tr").map((s) => s.product_id));
   const noStock = result.fg.filter((f) => f.input.sales.some((x) => x) && !hasFg.has(f.product.id)).map((f) => f.product.code);
   const customers = [...new Set(data.products.map((p) => p.customer ?? ""))].filter(Boolean).sort();
 
@@ -101,10 +101,10 @@ export function SalesPlanner({ data, stock }: { data: PlanData; stock: { product
           <button
             key={name}
             className={`btn ${src.rows === rows ? "ring-2 ring-brand-400" : ""}`}
-            title={`FG (+ warehouse) and WIP from the ${name} FG stock page go into the FG and WIP columns (only FGs that have a qty there). Press Save to keep them.`}
+            title={`FG (+ warehouse + in transit) and WIP from the ${name} FG stock page go into the FG and WIP columns (only FGs that have a qty there). Press Save to keep them.`}
             onClick={() => {
               const ch = new Map<string, Partial<PlanProduct>>();
-              // warehouse stock (monthly page) is finished goods too: added to FG
+              // warehouse and in-transit stock (monthly page) are finished goods too: added to FG
               for (const s of rows) {
                 const c = ch.get(s.product_id) ?? {};
                 if (s.kind === "wip") c.wip = Number(s.qty);

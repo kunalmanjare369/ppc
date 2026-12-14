@@ -5,9 +5,9 @@ import { deleteRows, saveRows } from "@/app/actions";
 import { fmt } from "@/lib/format";
 
 export type Row = { product_id: string; kind: Kind; qty: number; as_on: string };
-type Kind = "fg" | "wip" | "wh"; // wh: warehouse stock, monthly page only
-const LABEL = { fg: "FG stock", wip: "WIP (in production)", wh: "Warehouse stock" };
-const QTY = { fg: "FG qty", wip: "WIP qty", wh: "Warehouse qty" };
+type Kind = "fg" | "wip" | "wh" | "tr"; // wh: warehouse stock, tr: in transit (SAP "Stock in Transit"): monthly page only
+const LABEL = { fg: "FG stock", wip: "WIP (in production)", wh: "Warehouse stock", tr: "In transit" };
+const QTY = { fg: "FG qty", wip: "WIP qty", wh: "Warehouse qty", tr: "In-transit qty" };
 type P = { id: string; code: string; name: string; customer: string | null; price?: number | null };
 export type Remark = { code: string; remark: string; updated_at: string; kind: "note" | "move" | "rfg_add"; due_on: string | null; our_code: string | null };
 /** one stock row of a dropped file: its code as written, ours, qty, storage location.
@@ -76,14 +76,14 @@ export function FgStockView({ products, stock, remarks, poRate = {}, monthly = f
   const label = LABEL[kind];
   const age = (d: string) => Math.round((Date.parse(today()) - Date.parse(d)) / 864e5);
   // stock older than 2 days is out of date
-  const KINDS: Kind[] = monthly ? ["fg", "wip", "wh"] : ["fg", "wip"];
+  const KINDS: Kind[] = monthly ? ["fg", "wip", "wh", "tr"] : ["fg", "wip"];
   const STALE = monthly ? 21 : 2; // daily: 2 days; monthly (uploaded ~1st and ~20th): 3 weeks
   const stale = (d: string) => age(d) > STALE;
   const nStale = [...have.values()].filter((s) => stale(s.as_on)).length;
 
-  const save = (rows: { product_id: string; qty: number }[], done: string) =>
+  const save = (rows: { product_id: string; qty: number; kind?: Kind }[], done: string) =>
     start(async () => {
-      const r = await saveRows("fg_stock", rows.map((x) => ({ ...x, kind: (monthly ? "m" : "") + kind, as_on: today(), updated_at: new Date().toISOString() })));
+      const r = await saveRows("fg_stock", rows.map((x) => ({ ...x, kind: (monthly ? "m" : "") + (x.kind ?? kind), as_on: today(), updated_at: new Date().toISOString() })));
       setMsg(r.ok ? done : "Error: " + r.error);
       if (r.ok) { setEdit({}); setPaste(null); router.refresh(); }
     });
@@ -92,7 +92,7 @@ export function FgStockView({ products, stock, remarks, poRate = {}, monthly = f
   const apply = (r: Read, use: Set<string>, add: Set<string> = addRfg) => {
     const sum = new Map<string, number>();
     let n = 0;
-    for (const l of r.lines) if (l.our && use.has(l.loc) && (l.how !== "rfg" || add.has(l.code))) { sum.set(l.our.code, (sum.get(l.our.code) ?? 0) + l.qty); n++; }
+    for (const l of r.lines) if (l.our && use.has(l.loc) && (l.how !== "rfg" || add.has(l.code)) && !(monthly && kind !== "tr" && l.loc === TRANSIT)) { sum.set(l.our.code, (sum.get(l.our.code) ?? 0) + l.qty); n++; }
     setLocs(use);
     setAddRfg(add);
     setPaste([...sum].map(([c, q]) => `${c}\t${Math.round(q * 1000) / 1000}`).join("\n"));
@@ -153,7 +153,11 @@ export function FgStockView({ products, stock, remarks, poRate = {}, monthly = f
     const all = [...new Set(lines.map((l) => l.loc))];
     // FG stock = the Despatch store only (not Pre Despatch, production, quality, rejection); WIP: all but rejection
     const despatch = all.filter((x) => /^(despatch|dispatch)$/i.test(x));
-    const use = new Set(kind === "fg" && despatch.length ? [...despatch, ...all.filter((x) => x === TRANSIT)] : all.filter((x) => !BAD_LOC.test(x)));
+    const use = new Set(
+      monthly && kind === "tr" ? all.filter((x) => x === TRANSIT)
+      : kind === "fg" && despatch.length ? [...despatch, ...all.filter((x) => x === TRANSIT)]
+      : all.filter((x) => !BAD_LOC.test(x)),
+    );
     apply(r, use, new Set());
     setRead(r);
     if (lines.some((l) => use.has(l.loc) && l.qty && (!l.our || l.how !== "same"))) setShowMiss(true);
@@ -182,6 +186,17 @@ export function FgStockView({ products, stock, remarks, poRate = {}, monthly = f
       if (r.ok) router.refresh();
     });
   const promises = remarks.filter((x) => x.kind === "move" && x.due_on).sort((a, b) => a.due_on!.localeCompare(b.due_on!));
+
+  const fileTransit = new Map<string, { p: P; qty: number }>();
+  if (monthly && kind !== "tr" && read && locs.has(TRANSIT))
+    for (const l of read.lines) if (l.our && l.loc === TRANSIT && (l.how !== "rfg" || addRfg.has(l.code))) fileTransit.set(l.our.id, { p: l.our, qty: (fileTransit.get(l.our.id)?.qty ?? 0) + l.qty });
+  const transitRows = fileTransit.size
+    ? [...[...fileTransit].map(([id, x]) => ({ product_id: id, qty: x.qty, kind: "tr" as Kind })),
+       ...stock.filter((s) => s.kind === "tr" && Number(s.qty) > 0 && !fileTransit.has(s.product_id)).map((s) => ({ product_id: s.product_id, qty: 0, kind: "tr" as Kind }))]
+    : [];
+  // the same FG in transit and at the warehouse: once the warehouse has it, SAP may still show it in transit (GR not yet done)
+  const whQty = new Map(stock.filter((s) => s.kind === "wh" && Number(s.qty) > 0).map((s) => [s.product_id, Number(s.qty)]));
+  const twice = monthly ? stock.filter((s) => s.kind === "tr" && Number(s.qty) > 0 && whQty.has(s.product_id)).map((s) => ({ p: byId.get(s.product_id), tr: Number(s.qty), wh: whQty.get(s.product_id)! })).filter((x) => x.p) : [];
 
   const changed = Object.entries(edit).filter(([id, v]) => v.trim() !== "" && Number(v) !== Number(have.get(id)?.qty ?? NaN));
   const bad = changed.filter(([, v]) => !(Number(v) >= 0));
@@ -217,7 +232,7 @@ export function FgStockView({ products, stock, remarks, poRate = {}, monthly = f
           })}
         </div>
       )}
-      <div className={`grid gap-3 ${monthly ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
+      <div className={`grid gap-3 ${monthly ? "sm:grid-cols-3 lg:grid-cols-5" : "sm:grid-cols-3"}`}>
         {KINDS.map((k) => {
           const w = worth(k);
           return (
@@ -235,16 +250,25 @@ export function FgStockView({ products, stock, remarks, poRate = {}, monthly = f
             <div className="card bg-brand-800 p-4 text-white">
               <div className="text-xs font-semibold uppercase tracking-wide text-white/70">Total stock value</div>
               <div className="mt-1 text-2xl font-bold tabular-nums">{inr(all.reduce((a, w) => a + w.value, 0))}</div>
-              <div className="text-xs text-white/70">{fmt(all.reduce((a, w) => a + w.pcs, 0))} pcs · {monthly ? "FG + WIP + Warehouse" : "FG + WIP"}{miss > 0 && <span className="font-semibold text-amber-300"> · ⚠ {miss} without a price</span>}</div>
+              <div className="text-xs text-white/70">{fmt(all.reduce((a, w) => a + w.pcs, 0))} pcs · {monthly ? "FG + WIP + Warehouse + In transit" : "FG + WIP"}{miss > 0 && <span className="font-semibold text-amber-300"> · ⚠ {miss} without a price</span>}</div>
             </div>
           );
         })()}
       </div>
+      {twice.length > 0 && (
+        <div className="rounded-2xl border-2 border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          <div className="font-bold">⚠ Counted twice? {twice.length} FG{twice.length > 1 ? "s are" : " is"} both in transit and at the warehouse</div>
+          <p className="text-xs">If the warehouse has already received this stock, SAP may still show it in transit (GR not done yet). Then set its qty to 0 in the In transit tab.</p>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {twice.map((x) => <span key={x.p!.id} className="chip bg-white text-amber-900 ring-1 ring-amber-200"><b className="font-mono">{x.p!.code}</b>&nbsp;in transit {fmt(x.tr)} · warehouse {fmt(x.wh)}</span>)}
+          </div>
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         {KINDS.map((k) => (
           <button key={k} type="button" onClick={() => { setKind(k); setEdit({}); setPaste(null); setRead(null); setMsg(""); }}
             className={`rounded-xl px-4 py-2 text-sm font-semibold ${kind === k ? "bg-brand-800 text-white" : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"}`}>
-            {{ fg: "FG · ready", wip: "WIP · work in process", wh: "Warehouse stock" }[k]}
+            {{ fg: "FG · ready", wip: "WIP · work in process", wh: "Warehouse stock", tr: "🚚 In transit" }[k]}
           </button>
         ))}
         <span className="ml-2 text-sm text-slate-500">{label}: <b className="text-slate-900">{fmt(total)}</b> pcs in {have.size} FG{have.size === 1 ? "" : "s"}</span>
@@ -321,14 +345,19 @@ export function FgStockView({ products, stock, remarks, poRate = {}, monthly = f
                 {miss.length > 0 && <span className="text-rose-700"> · {miss.length} not matched: {miss.map((m) => m.c.join(" ")).join(" | ")}</span>}
               </div>
             )}
+            {fileTransit.size > 0 && (
+              <p className="rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-900 ring-1 ring-sky-200">
+                🚚 <b>In transit</b> in this file: <b>{fmt([...fileTransit.values()].reduce((a, x) => a + x.qty, 0))} pcs</b> of {fileTransit.size} FG{fileTransit.size > 1 ? "s" : ""} ({[...fileTransit.values()].slice(0, 4).map((x) => `${x.p.code} ${fmt(x.qty)}`).join(", ")}{fileTransit.size > 4 ? " …" : ""}). Saved to the <b>In transit</b> tab with the same Save, not into {label}. Untick &quot;In transit&quot; above to leave it out.
+              </p>
+            )}
             {needPromise.length > 0 && (
               <button type="button" className="block text-left text-xs font-semibold text-rose-700 underline" onClick={() => setShowMiss(true)}>
                 ⛔ {needPromise.length} part{needPromise.length > 1 ? "s are" : " is"} FG in SAP but RFG with us: give the date you will change RFG → FG before saving
               </button>
             )}
             <button type="button" className="btn-primary" disabled={pending || !ok.length || needPromise.length > 0}
-              onClick={() => save(ok.map((f) => ({ product_id: f.p!.id, qty: f.qty })), `Saved ${label} for ${ok.length} FGs from Excel${miss.length ? `, ${miss.length} not matched` : ""}.`)}>
-              Save {ok.length} from Excel
+              onClick={() => save([...ok.map((f) => ({ product_id: f.p!.id, qty: f.qty })), ...transitRows], `Saved ${label} for ${ok.length} FGs from Excel${miss.length ? `, ${miss.length} not matched` : ""}${fileTransit.size ? `, and In transit for ${fileTransit.size} FGs` : ""}.`)}>
+              Save {ok.length} from Excel{fileTransit.size ? ` + ${fileTransit.size} in transit` : ""}
             </button>
           </div>
         )}
