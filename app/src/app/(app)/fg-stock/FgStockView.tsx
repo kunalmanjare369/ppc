@@ -5,9 +5,9 @@ import { deleteRows, saveRows } from "@/app/actions";
 import { fmt } from "@/lib/format";
 
 export type Row = { product_id: string; kind: Kind; qty: number; as_on: string };
-type Kind = "fg" | "wip" | "disp";
-const LABEL = { fg: "FG stock", wip: "WIP (in production)", disp: "Dispatched this month" };
-const QTY = { fg: "FG qty", wip: "WIP qty", disp: "Dispatched qty" };
+type Kind = "fg" | "wip";
+const LABEL = { fg: "FG stock", wip: "WIP (in production)" };
+const QTY = { fg: "FG qty", wip: "WIP qty" };
 type P = { id: string; code: string; name: string; customer: string | null; price?: number | null };
 export type Remark = { code: string; remark: string; updated_at: string; kind: "note" | "move" | "rfg_add"; due_on: string | null; our_code: string | null };
 /** one stock row of a dropped file: its code as written, ours, qty, storage location.
@@ -73,8 +73,8 @@ export function FgStockView({ products, stock, remarks, poRate = {} }: { product
     });
   const label = LABEL[kind];
   const age = (d: string) => Math.round((Date.parse(today()) - Date.parse(d)) / 864e5);
-  // stock older than 2 days, or a dispatch total from an earlier month, is out of date
-  const stale = (d: string) => (kind === "disp" ? d.slice(0, 7) !== today().slice(0, 7) : age(d) > 2);
+  // stock older than 2 days is out of date
+  const stale = (d: string) => age(d) > 2;
   const nStale = [...have.values()].filter((s) => stale(s.as_on)).length;
 
   const save = (rows: { product_id: string; qty: number }[], done: string) =>
@@ -143,7 +143,7 @@ export function FgStockView({ products, stock, remarks, poRate = {} }: { product
     if (!lines.length) return setMsg(`No FG code found in ${f.name}.`);
     const r: Read = { file: f.name, col: m.store != null ? head[m.store] : null, lines };
     const all = [...new Set(lines.map((l) => l.loc))];
-    // FG stock = the Despatch store only (not Pre Despatch, production, quality, rejection); WIP / dispatched: all but rejection
+    // FG stock = the Despatch store only (not Pre Despatch, production, quality, rejection); WIP: all but rejection
     const despatch = all.filter((x) => /^(despatch|dispatch)$/i.test(x));
     const use = new Set(kind === "fg" && despatch.length ? despatch : all.filter((x) => !BAD_LOC.test(x)));
     apply(r, use, new Set());
@@ -209,8 +209,8 @@ export function FgStockView({ products, stock, remarks, poRate = {} }: { product
           })}
         </div>
       )}
-      <div className="grid gap-3 sm:grid-cols-3">
-        {(["fg", "wip", "disp"] as Kind[]).map((k) => {
+      <div className="grid gap-3 sm:grid-cols-2">
+        {(["fg", "wip"] as Kind[]).map((k) => {
           const w = worth(k);
           return (
             <button key={k} type="button" onClick={() => setKind(k)} className={`card p-4 text-left ${kind === k ? "ring-2 ring-emerald-600" : ""}`}>
@@ -222,16 +222,15 @@ export function FgStockView({ products, stock, remarks, poRate = {} }: { product
         })}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        {(["fg", "wip", "disp"] as const).map((k) => (
+        {(["fg", "wip"] as const).map((k) => (
           <button key={k} type="button" onClick={() => { setKind(k); setEdit({}); setPaste(null); setRead(null); setMsg(""); }}
             className={`rounded-xl px-4 py-2 text-sm font-semibold ${kind === k ? "bg-brand-800 text-white" : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"}`}>
-            {{ fg: "FG · ready", wip: "WIP · work in process", disp: "Dispatched · this month" }[k]}
+            {{ fg: "FG · ready", wip: "WIP · work in process" }[k]}
           </button>
         ))}
         <span className="ml-2 text-sm text-slate-500">{label}: <b className="text-slate-900">{fmt(total)}</b> pcs in {have.size} FG{have.size === 1 ? "" : "s"}</span>
-        {nStale > 0 && <span className="chip bg-amber-100 text-amber-800">⚠ {nStale} out of date ({kind === "disp" ? "from an earlier month" : "older than 2 days"})</span>}
+        {nStale > 0 && <span className="chip bg-amber-100 text-amber-800">⚠ {nStale} out of date (older than 2 days)</span>}
       </div>
-      {kind === "disp" && <p className="-mt-2 text-xs text-slate-500">Total dispatched to customers from the 1st of this month till today, per FG (from the ERP dispatch report). The plan&apos;s first month then plans only the balance to dispatch.</p>}
 
       <div
         className={"card space-y-3 p-4 transition " + (drag ? "ring-4 ring-brand-400" : "")}

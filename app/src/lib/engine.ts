@@ -106,7 +106,6 @@ export type PlanProduct = {
   fg_stock: number;
   wip: number;
   line_stock: number;
-  dispatched?: number; // already dispatched in the first month: only the balance is still to make
 };
 export type PlanLine = { line_id: string; shifts: (number | null)[] };
 export const PART_STOCK_FIELDS = [
@@ -145,7 +144,6 @@ export const emptyPlanProduct = (p: Product, n: number): PlanProduct => ({
   fg_stock: 0,
   wip: 0,
   line_stock: 0,
-  dispatched: 0,
 });
 export const emptyPlanPart = (part_id: string, n: number): PlanPart => ({
   part_id,
@@ -201,8 +199,7 @@ export function computePlan(d: PlanData) {
   const fg: FgResult[] = d.products.map((product) => {
     const input = ppBy.get(product.id) ?? emptyPlanProduct(product, n);
     const totalStock = input.fg_stock + input.wip + input.line_stock;
-    // month 1: stock is as on today, so only the balance to dispatch (schedule - already dispatched) is still demand
-    const gross = input.sales.slice(0, n).map((q, i) => (i ? q : Math.max(0, (q || 0) - (input.dispatched || 0))));
+    const gross = input.sales.slice(0, n);
     const net = netting(gross, wd, Array(n).fill(input.safety_days), totalStock, product.pack_size || 1);
     return { product, input, totalStock, net };
   });
