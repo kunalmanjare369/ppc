@@ -73,10 +73,8 @@ export function FgStockView({ products, stock, remarks, poRate = {} }: { product
     });
   const label = LABEL[kind];
   const age = (d: string) => Math.round((Date.parse(today()) - Date.parse(d)) / 864e5);
-  // opening stock is uploaded once or twice a month, for the customer requirement calculation: older than a month is out of date
-  const STALE_DAYS = 31;
-  const stale = (d: string) => age(d) > STALE_DAYS;
-  const asOn = [...have.values()].map((s) => s.as_on).sort().at(-1);
+  // stock older than 2 days is out of date
+  const stale = (d: string) => age(d) > 2;
   const nStale = [...have.values()].filter((s) => stale(s.as_on)).length;
 
   const save = (rows: { product_id: string; qty: number }[], done: string) =>
@@ -231,8 +229,7 @@ export function FgStockView({ products, stock, remarks, poRate = {} }: { product
           </button>
         ))}
         <span className="ml-2 text-sm text-slate-500">{label}: <b className="text-slate-900">{fmt(total)}</b> pcs in {have.size} FG{have.size === 1 ? "" : "s"}</span>
-        {asOn && <span className="text-sm text-slate-500">· opening stock as on <b className="text-slate-900">{dmy(asOn)}</b></span>}
-        {nStale > 0 && <span className="chip bg-amber-100 text-amber-800">⚠ {nStale} older than a month</span>}
+        {nStale > 0 && <span className="chip bg-amber-100 text-amber-800">⚠ {nStale} out of date (older than 2 days)</span>}
       </div>
 
       <div
