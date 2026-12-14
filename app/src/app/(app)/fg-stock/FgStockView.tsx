@@ -8,7 +8,7 @@ export type Row = { product_id: string; kind: Kind; qty: number; as_on: string }
 type Kind = "fg" | "wip" | "disp";
 const LABEL = { fg: "FG stock", wip: "WIP (in production)", disp: "Dispatched this month" };
 const QTY = { fg: "FG qty", wip: "WIP qty", disp: "Dispatched qty" };
-type P = { id: string; code: string; name: string; customer: string | null };
+type P = { id: string; code: string; name: string; customer: string | null; price?: number | null };
 export type Remark = { code: string; remark: string; updated_at: string; kind: "note" | "move" | "rfg_add"; due_on: string | null; our_code: string | null };
 /** one stock row of a dropped file: its code as written, ours, qty, storage location.
  *  how: same = our code; move = SAP has the FG code, ours is still RFG (taken into the RFG, needs a promise to move);
@@ -17,6 +17,7 @@ type Line = { code: string; our: P | null; qty: number; loc: string; how: "same"
 type Read = { file: string; col: string | null; lines: Line[] };
 const BAD_LOC = /reject|scrap|block/i;
 
+const inr = (n: number) => "₹" + Math.round(n).toLocaleString("en-IN");
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 const dmy = (d: string) => d.split("-").reverse().join(".");
 const key = (s: string) => s.toUpperCase().replace(/^'/, "").replace(/[^A-Z0-9]/g, "");
@@ -26,7 +27,7 @@ const DAYS = [1, 2, 3, 4, 5, 7, 10, 15];
 const addDays = (n: number) => new Date(Date.parse(today()) + n * 864e5).toISOString().slice(0, 10);
 const daysTo = (d: string) => Math.round((Date.parse(d) - Date.parse(today())) / 864e5);
 
-export function FgStockView({ products, stock, remarks }: { products: P[]; stock: Row[]; remarks: Remark[] }) {
+export function FgStockView({ products, stock, remarks, poRate = {} }: { products: P[]; stock: Row[]; remarks: Remark[]; poRate?: Record<string, number> }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [kind, setKind] = useState<Kind>("fg");
@@ -44,6 +45,21 @@ export function FgStockView({ products, stock, remarks }: { products: P[]; stock
   const byCode = new Map(products.map((p) => [key(p.code), p]));
   const list = products.filter((p) => !q || `${p.code} ${p.name} ${p.customer ?? ""}`.toLowerCase().includes(q.toLowerCase()));
   const total = [...have.values()].reduce((a, s) => a + Number(s.qty), 0);
+  const [rates, setRates] = useState<Record<string, string>>({}); // product_id → typed price
+  const priceOf = (p: P) => (p.price != null ? Number(p.price) : poRate[p.id] ?? null); // ours, else the latest customer PO rate
+  const byId = new Map(products.map((p) => [p.id, p]));
+  // value of each kind of stock: qty × price, and how many FGs with stock have no price yet
+  const worth = (k: Kind) => {
+    const rows = stock.filter((s) => s.kind === k && byId.has(s.product_id) && Number(s.qty) > 0);
+    const priced = rows.filter((s) => priceOf(byId.get(s.product_id)!) != null);
+    return { pcs: rows.reduce((a, s) => a + Number(s.qty), 0), value: priced.reduce((a, s) => a + Number(s.qty) * priceOf(byId.get(s.product_id)!)!, 0), noPrice: rows.length - priced.length };
+  };
+  const savePrice = (p: P, v: string) =>
+    start(async () => {
+      const r = await saveRows("products", [{ id: p.id, code: p.code, name: p.name, price: v.trim() === "" ? null : Number(v) }]);
+      setMsg(r.ok ? `Price saved for ${p.code}.` : "Error: " + r.error);
+      if (r.ok) { setRates((x) => { const n = { ...x }; delete n[p.id]; return n; }); router.refresh(); }
+    });
   const label = LABEL[kind];
   const age = (d: string) => Math.round((Date.parse(today()) - Date.parse(d)) / 864e5);
   // stock older than 2 days, or a dispatch total from an earlier month, is out of date
@@ -182,6 +198,18 @@ export function FgStockView({ products, stock, remarks }: { products: P[]; stock
           })}
         </div>
       )}
+      <div className="grid gap-3 sm:grid-cols-3">
+        {(["fg", "wip", "disp"] as Kind[]).map((k) => {
+          const w = worth(k);
+          return (
+            <button key={k} type="button" onClick={() => setKind(k)} className={`card p-4 text-left ${kind === k ? "ring-2 ring-emerald-600" : ""}`}>
+              <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{LABEL[k]} value</div>
+              <div className="mt-1 text-2xl font-bold tabular-nums text-slate-900">{inr(w.value)}</div>
+              <div className="text-xs text-slate-500">{fmt(w.pcs)} pcs{w.noPrice > 0 && <span className="font-semibold text-amber-700"> · ⚠ {w.noPrice} FG{w.noPrice > 1 ? "s" : ""} without a price (not counted)</span>}</div>
+            </button>
+          );
+        })}
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         {(["fg", "wip", "disp"] as const).map((k) => (
           <button key={k} type="button" onClick={() => { setKind(k); setEdit({}); setPaste(null); setRead(null); setMsg(""); }}
@@ -267,7 +295,7 @@ export function FgStockView({ products, stock, remarks }: { products: P[]; stock
 
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
-            <thead><tr className="text-left text-xs text-slate-500"><th className="py-2 pr-3">FG code</th><th className="pr-3">Name</th><th className="pr-3">Customer</th><th className="pr-3 text-right">{QTY[kind]}</th><th className="pr-3">Updated</th></tr></thead>
+            <thead><tr className="text-left text-xs text-slate-500"><th className="py-2 pr-3">FG code</th><th className="pr-3">Name</th><th className="pr-3">Customer</th><th className="pr-3 text-right">{QTY[kind]}</th><th className="pr-3 text-right">Price ₹ / pc</th><th className="pr-3 text-right">Value ₹</th></tr></thead>
             <tbody>
               {list.map((p) => {
                 const s = have.get(p.id);
@@ -282,7 +310,17 @@ export function FgStockView({ products, stock, remarks }: { products: P[]; stock
                       <input inputMode="numeric" className={`input w-28 text-right tabular-nums ${dirty ? "ring-2 ring-amber-300" : ""} ${dirty && !(Number(v) >= 0) ? "ring-rose-400" : ""}`} value={v} placeholder="0"
                         onChange={(e) => setEdit({ ...edit, [p.id]: e.target.value })} />
                     </td>
-                    <td className={`pr-3 text-xs ${s && stale(s.as_on) ? "font-semibold text-amber-700" : "text-slate-400"}`}>{s ? dmy(s.as_on) + (stale(s.as_on) ? " ⚠" : "") : "—"}</td>
+                    <td className="pr-3 text-right">
+                      <input inputMode="decimal" className={`input w-24 text-right tabular-nums ${p.id in rates ? "ring-2 ring-amber-300" : ""}`} placeholder="—"
+                        title={p.price == null && poRate[p.id] != null ? "From the latest customer PO" : "Our price per pc: type and press Enter"}
+                        value={rates[p.id] ?? (priceOf(p) ?? "").toString()} onChange={(e) => setRates({ ...rates, [p.id]: e.target.value })}
+                        onKeyDown={(e) => { if (e.key === "Enter" && p.id in rates && (rates[p.id].trim() === "" || Number(rates[p.id]) >= 0)) savePrice(p, rates[p.id]); }}
+                        onBlur={() => { if (p.id in rates && (rates[p.id].trim() === "" || Number(rates[p.id]) >= 0)) savePrice(p, rates[p.id]); }} />
+                    </td>
+                    <td className="pr-3 text-right tabular-nums">
+                      {s && priceOf(p) != null ? <span className="font-semibold text-slate-800">{inr(Number(s.qty) * priceOf(p)!)}</span> : <span className="text-slate-300">—</span>}
+                      {s && stale(s.as_on) && <div className="text-[10px] font-semibold text-amber-700" title={"Stock as on " + dmy(s.as_on)}>⚠ {dmy(s.as_on)}</div>}
+                    </td>
                   </tr>
                 );
               })}
