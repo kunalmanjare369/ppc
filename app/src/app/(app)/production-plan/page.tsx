@@ -28,9 +28,9 @@ export default async function ProductionPlan() {
       <div>
         <h1 className="h1">Production planning</h1>
         <p className="muted mt-1">
-          6 months ahead. Production of a month = its schedule + safety stock − opening stock, rounded up to the pack size; the month&apos;s closing stock opens the next.
-          First opening stock = FG + WIP + warehouse + in transit (Monthly FG stock). Safety stock = safety days × next month&apos;s schedule per working day.
-          Working days = days − Sundays − holidays. Yellow cells can be changed; Save keeps the plan.
+          Production = schedule of the month + safety stock − stock (FG + WIP + warehouse + in transit, from Monthly FG stock), rounded up to the pack size.
+          Safety stock = safety days × next month&apos;s forecast per working day. Working days = days − Sundays − holidays. Yellow cells can be changed; Save keeps the plan of the month.
+          Below: the same plan 6 months ahead.
         </p>
       </div>
       <ProdPlanView
