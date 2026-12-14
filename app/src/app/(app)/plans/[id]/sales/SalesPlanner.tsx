@@ -29,7 +29,7 @@ export function SalesPlanner({ data, stock }: { data: PlanData; stock: { product
   // FG stock page freshness: entries older than 2 days, and FGs with demand but no FG stock entered
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
   const age = (d: string) => Math.round((Date.parse(today) - Date.parse(d)) / 864e5);
-  const old = stock.filter((s) => age(s.as_on) > 2);
+  const old = stock.filter((s) => age(s.as_on) > 31); // opening stock is uploaded monthly
   const hasFg = new Set(stock.filter((s) => s.kind === "fg").map((s) => s.product_id));
   const noStock = result.fg.filter((f) => f.input.sales.some((x) => x) && !hasFg.has(f.product.id)).map((f) => f.product.code);
   const customers = [...new Set(data.products.map((p) => p.customer ?? ""))].filter(Boolean).sort();
@@ -142,7 +142,7 @@ export function SalesPlanner({ data, stock }: { data: PlanData; stock: { product
       )}
       {(old.length > 0 || noStock.length > 0) && (
         <div className="mb-2 space-y-0.5 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200">
-          {old.length > 0 && <div>⚠ <b>{new Set(old.map((s) => s.product_id)).size} FG</b> have FG / WIP stock older than 2 days on the FG stock page (oldest {Math.max(...old.map((s) => age(s.as_on)))} days). Update it before taking it into the plan.</div>}
+          {old.length > 0 && <div>⚠ <b>{new Set(old.map((s) => s.product_id)).size} FG</b> have FG / WIP opening stock older than a month on the FG stock page (oldest {Math.max(...old.map((s) => age(s.as_on)))} days). Upload this month&apos;s opening stock before taking it into the plan.</div>}
           {noStock.length > 0 && <div>⚠ <b>{noStock.length} FG</b> with a sales plan have no FG stock entered (counted as 0): {noStock.slice(0, 8).join(", ")}{noStock.length > 8 ? " …" : ""}</div>}
         </div>
       )}
