@@ -27,7 +27,8 @@ const DAYS = [1, 2, 3, 4, 5, 7, 10, 15];
 const addDays = (n: number) => new Date(Date.parse(today()) + n * 864e5).toISOString().slice(0, 10);
 const daysTo = (d: string) => Math.round((Date.parse(d) - Date.parse(today())) / 864e5);
 
-export function FgStockView({ products, stock, remarks, poRate = {} }: { products: P[]; stock: Row[]; remarks: Remark[]; poRate?: Record<string, number> }) {
+/** monthly: the opening stock for the customer requirement calculation (uploaded ~1st and ~20th), saved as mfg / mwip apart from the daily fg / wip */
+export function FgStockView({ products, stock, remarks, poRate = {}, monthly = false }: { products: P[]; stock: Row[]; remarks: Remark[]; poRate?: Record<string, number>; monthly?: boolean }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [kind, setKind] = useState<Kind>("fg");
@@ -74,12 +75,13 @@ export function FgStockView({ products, stock, remarks, poRate = {} }: { product
   const label = LABEL[kind];
   const age = (d: string) => Math.round((Date.parse(today()) - Date.parse(d)) / 864e5);
   // stock older than 2 days is out of date
-  const stale = (d: string) => age(d) > 2;
+  const STALE = monthly ? 21 : 2; // daily: 2 days; monthly (uploaded ~1st and ~20th): 3 weeks
+  const stale = (d: string) => age(d) > STALE;
   const nStale = [...have.values()].filter((s) => stale(s.as_on)).length;
 
   const save = (rows: { product_id: string; qty: number }[], done: string) =>
     start(async () => {
-      const r = await saveRows("fg_stock", rows.map((x) => ({ ...x, kind, as_on: today(), updated_at: new Date().toISOString() })));
+      const r = await saveRows("fg_stock", rows.map((x) => ({ ...x, kind: (monthly ? "m" : "") + kind, as_on: today(), updated_at: new Date().toISOString() })));
       setMsg(r.ok ? done : "Error: " + r.error);
       if (r.ok) { setEdit({}); setPaste(null); router.refresh(); }
     });
@@ -229,7 +231,7 @@ export function FgStockView({ products, stock, remarks, poRate = {} }: { product
           </button>
         ))}
         <span className="ml-2 text-sm text-slate-500">{label}: <b className="text-slate-900">{fmt(total)}</b> pcs in {have.size} FG{have.size === 1 ? "" : "s"}</span>
-        {nStale > 0 && <span className="chip bg-amber-100 text-amber-800">⚠ {nStale} out of date (older than 2 days)</span>}
+        {nStale > 0 && <span className="chip bg-amber-100 text-amber-800">⚠ {nStale} out of date (older than {monthly ? "3 weeks" : "2 days"})</span>}
       </div>
 
       <div
