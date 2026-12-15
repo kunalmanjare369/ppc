@@ -254,11 +254,11 @@ function SixMonths({ loads, months, wd, basis, manpower, few, save, toSetup }: {
   return (
     <div className="space-y-3">
       <div className="card flex flex-wrap items-center gap-x-8 gap-y-2 p-4">
-        <div><div className="text-xs font-semibold text-slate-500">Men needed, same for 6 months</div><div className="text-3xl font-bold tabular-nums text-slate-900">{need}</div></div>
+        <div><div className="text-xs font-semibold text-slate-500">Men needed for 6 months</div><div className="text-3xl font-bold tabular-nums text-slate-900">{need}</div></div>
         {manpower ? (
           <>
             <div><div className="text-xs font-semibold text-slate-500">Available now</div><div className="text-3xl font-bold tabular-nums text-slate-900">{have}</div></div>
-            <div><div className="text-xs font-semibold text-slate-500">Contract</div><div className={`text-3xl font-bold tabular-nums ${more > 0 ? "text-rose-700" : few ? "text-slate-400" : "text-emerald-700"}`}>{more <= 0 && few ? "Not known yet" : more > 0 ? `Take ${more} more` : more < 0 ? `${-more} free` : "Exact"}</div></div>
+            <div><div className="text-xs font-semibold text-slate-500">Take on contract</div><div className={`text-3xl font-bold tabular-nums ${more > 0 ? "text-rose-700" : few ? "text-slate-400" : "text-emerald-700"}`}>{more <= 0 && few ? "Not known yet" : more > 0 ? `Take ${more} more` : more < 0 ? `${-more} free` : "Exact"}</div></div>
           </>
         ) : <p className="text-sm text-slate-500">Men available are not set: create or import a plan in Plans (S&OP).</p>}
         <p className="max-w-md text-xs text-slate-500">
@@ -277,36 +277,39 @@ function SixMonths({ loads, months, wd, basis, manpower, few, save, toSetup }: {
       <div className="card overflow-x-auto p-4">
         <table className="w-full text-right text-sm tabular-nums">
           <thead>
-            <tr className="border-b border-slate-200 text-[11px] uppercase tracking-wide text-slate-500">
-              <th className="sticky left-0 bg-white py-2 pr-3 text-left">Shifts / day</th><th className="px-3">Now</th><th className="px-3">Needed</th><th className="px-3">Plan, 6 months</th><th className="px-3 text-left">Change</th><th className="px-3">Men / shift</th><th className="px-3">Men</th><th className="min-w-44 px-3 text-left">Result</th>
+            <tr className="border-b border-slate-200">
+              {[["Line", ""], ["Shifts today", "aaj kitni chal rahi hai"], ["Shifts needed", "order ke liye kitni chahiye"], ["Shifts we will run", "6 mahine, aap badal sakte ho"], ["What to do", "kya karna hai"], ["Men in 1 shift", "1 shift mein aadmi"], ["Total men", "kul aadmi"], ["Order complete?", "order poora hoga?"]].map(([h, hint], i) => (
+                <th key={h} className={`px-3 py-2 align-bottom text-xs font-semibold text-slate-800 ${i === 0 ? "sticky left-0 bg-white pl-0" : ""} ${[0, 4, 7].includes(i) ? "text-left" : ""}`}>{h}<span className="block text-[11px] font-normal text-slate-500">{hint}</span></th>
+              ))}
             </tr>
           </thead>
           <tbody>
             {rows.map(({ l, p, noCap }) => {
               const diff = l.now_shifts == null || (p.plan === 0 && l.plan_shifts == null) ? null /* no plan uploaded: no advice */ : Math.round((p.plan - l.now_shifts) * 100) / 100;
               const late = p.months.reduce((a, m, i) => (m.short > p.months[a].short ? i : a), 0);
+              const noOrder = p.needed === 0 && !noCap;
               const set = (what: string, o: Partial<CapLine>) => save(`${l.name}: ${what}`, () => saveRows("lines", [{ ...l, ...o }]));
               return (
                 <tr key={l.id} className="border-t border-slate-100">
                   <td className="sticky left-0 bg-white py-2 pr-3 text-left font-semibold text-slate-900">{l.name}</td>
                   <td className="px-3"><Num name={`${l.name}: shifts now`} value={l.now_shifts} max={3} zero nullable onSet={(v) => set("shifts now", { now_shifts: v })} /></td>
-                  <td className="px-3">{fmt1(p.needed)}</td>
-                  <td className="px-3"><Num name={`${l.name}: planned shifts`} value={p.plan} max={l.max_shifts} zero nullable onSet={(v) => set(v === null ? "plan = needed" : "planned shifts", { plan_shifts: v })} />{l.plan_shifts != null && <button type="button" className="block w-full pt-0.5 text-right text-[11px] text-slate-500 underline" onClick={() => set("plan = needed", { plan_shifts: null })}>use {fmt1(p.needed)}</button>}</td>
-                  <td className={`px-3 text-left font-semibold ${!diff ? "text-slate-400" : diff > 0 ? "text-rose-700" : "text-emerald-700"}`}>{diff === null ? "—" : diff === 0 ? "Same" : `${diff > 0 ? "▲ Increase" : "▼ Reduce"} ${fmt(Math.abs(diff))}`}</td>
+                  <td className="px-3">{noOrder ? "—" : fmt1(p.needed)}</td>
+                  <td className="px-3"><Num name={`${l.name}: planned shifts`} value={noOrder && l.plan_shifts == null ? null : p.plan} max={l.max_shifts} zero nullable onSet={(v) => set(v === null ? "plan = needed" : "planned shifts", { plan_shifts: v })} />{l.plan_shifts != null && <button type="button" className="block w-full pt-0.5 text-right text-[11px] text-slate-500 underline" onClick={() => set("plan = needed", { plan_shifts: null })}>↩ Undo</button>}</td>
+                  <td className={`whitespace-nowrap px-3 text-left font-semibold ${!diff ? "text-slate-400" : diff > 0 ? "text-rose-700" : "text-emerald-700"}`}>{diff === null ? "—" : diff === 0 ? "No change" : `${diff > 0 ? "▲ Add" : "▼ Cut"} ${fmt(Math.abs(diff))} shift${Math.abs(diff) === 1 ? "" : "s"}`}</td>
                   <td className="px-3 text-slate-500">{l.man_per_shift}</td>
-                  <td className="px-3 font-semibold">{fmt1(p.men)}</td>
+                  <td className="px-3 font-semibold">{noOrder && !p.men ? "—" : fmt1(p.men)}</td>
                   <td className="px-3 text-left text-xs">
                     {noCap ? <span className="text-amber-800">Add pcs / shift in Lines & models</span>
-                      : p.months.every((m) => m.need === 0) ? <span className="text-slate-400">No plan uploaded</span>
-                      : p.months[late].short > 0 ? <span className="font-semibold text-rose-700">{fmt(p.months[late].short)} pcs short by end of {label(months[late])}</span>
-                      : <span className="font-semibold text-emerald-700">Every month covered</span>}
+                      : p.months.every((m) => m.need === 0) ? <span className="text-slate-400">{l.fixed_shifts ? "Always runs" : "Order not uploaded yet"}</span>
+                      : p.months[late].short > 0 ? <span className="font-semibold text-rose-700">No: {fmt(p.months[late].short)} pcs less by end of {label(months[late])}</span>
+                      : <span className="font-semibold text-emerald-700">Yes, all 6 months</span>}
                   </td>
                 </tr>
               );
             })}
-            <tr className="border-t border-slate-100"><td className="sticky left-0 bg-white py-2 pr-3 text-left">Absenteeism cover</td><td colSpan={5} /><td className="px-3 font-semibold">{absent}</td><td /></tr>
+            <tr className="border-t border-slate-100"><td className="sticky left-0 bg-white py-2 pr-3 text-left">Extra men for absent days</td><td colSpan={5} /><td className="px-3 font-semibold">{absent}</td><td /></tr>
           </tbody>
-          <tfoot><tr className="border-t-2 border-slate-300 font-bold"><td className="sticky left-0 bg-white py-2 pr-3 text-left">Total, rounded up</td><td colSpan={5} /><td className="px-3 text-base">{need}</td><td /></tr></tfoot>
+          <tfoot><tr className="border-t-2 border-slate-300 font-bold"><td className="sticky left-0 bg-white py-2 pr-3 text-left">Total men to keep</td><td colSpan={5} /><td className="px-3 text-base">{need}</td><td /></tr></tfoot>
         </table>
       </div>
 
@@ -321,13 +324,13 @@ function SixMonths({ loads, months, wd, basis, manpower, few, save, toSetup }: {
               {busy.map(({ l, p }) => (["need", "make", "stock"] as const).map((key, i) => (
                 <tr key={l.id + key} className={i === 0 ? "border-t border-slate-200" : ""}>
                   <td className="sticky left-0 bg-white py-1 pr-3 text-left font-semibold text-slate-900">{i === 0 && l.name}</td>
-                  <td className="px-3 text-left text-xs text-slate-500">{["Requirement", "Production", "Stock left"][i]}</td>
+                  <td className="px-3 text-left text-xs text-slate-500">{["Order", "We make", "Extra stock"][i]}</td>
                   {p.months.map((m, k) => <td key={k} className={`px-3 py-1 ${key === "stock" && m.short > 0 ? "bg-rose-50 font-bold text-rose-700" : key === "stock" ? "text-emerald-700" : ""}`}>{key === "stock" && m.short > 0 ? `${fmt(m.short)} short` : fmt(Math.round(m[key]))}</td>)}
                 </tr>
               )))}
             </tbody>
           </table>
-          <p className="mt-3 text-xs text-slate-500">Requirement = quantity of the production plan (safety and FG stock are already in it). Stock left = pieces made early for a heavier month. Production stops when nothing more is needed, so no extra stock is built: those people can help on another line. A shortage is carried to the next month.</p>
+          <p className="mt-3 text-xs text-slate-500">Order = quantity of the production plan (safety and FG stock are already in it). Extra stock = pieces made early for a heavier month. Production stops when nothing more is needed, so no extra stock is built: those people can help on another line. A shortage is carried to the next month.</p>
         </div>
       )}
     </div>
