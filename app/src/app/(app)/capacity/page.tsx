@@ -1,18 +1,22 @@
 import { createClient } from "@/lib/supabase/server";
 import { listPlans, loadProdPlan } from "@/lib/data";
 import { planRows, planSettings, planStart } from "@/lib/prodplan";
-import type { CapLine, LineModel } from "@/lib/capacity";
+import type { CapLine, LineModel, Made } from "@/lib/capacity";
 import { CapacityView } from "./CapacityView";
 
 export default async function Capacity() {
   const sb = await createClient();
-  const [data, lines, models, plans] = await Promise.all([
+  const from = new Date();
+  from.setDate(from.getDate() - 30);
+  const [data, lines, models, plans, made] = await Promise.all([
     loadProdPlan(),
     sb.from("lines").select("*").order("sort").order("name"),
     sb.from("line_models").select("*"),
     listPlans(),
+    // ponytail: newest 1000 entries (the API's page size) of the last 30 days; page through them if a month ever has more
+    sb.from("daily_production").select("prod_date, shift, line_id, product_id, actual_qty").gte("prod_date", from.toISOString().slice(0, 10)).order("prod_date", { ascending: false }).limit(1000),
   ]);
-  const failed = lines.error ?? models.error;
+  const failed = lines.error ?? models.error ?? made.error;
   if (failed) throw new Error(failed.message);
   // the same month and settings Production planning opens with (the saved plan if there is one)
   const { month } = planStart(data.stock);
@@ -34,6 +38,7 @@ export default async function Capacity() {
         lines={lines.data as CapLine[]}
         models={models.data as LineModel[]}
         manpower={plans[0] ?? null}
+        made={made.data as Made[]}
       />
     </div>
   );

@@ -5,12 +5,12 @@ import { useRouter } from "next/navigation";
 import { deleteRows, saveRows } from "@/app/actions";
 import { fmt1, type Plan } from "@/lib/engine";
 import { fmt } from "@/lib/format";
-import { actualVsCycle, aligned, lineLoad, pcsPerShift, type Basis, type CapLine, type LineModel, type LoadMonth } from "@/lib/capacity";
+import { actualOee, actualVsCycle, aligned, guessOee, lineLoad, lineNeed, pcsPerShift, type Basis, type CapLine, type LineModel, type LoadMonth, type Made } from "@/lib/capacity";
 
 type P = { id: string; code: string; name: string; customer: string | null };
 type Props = {
   months: string[]; wd: number[]; planSaved: boolean; hasStock: boolean; products: P[]; prod: Record<string, number[]>;
-  lines: CapLine[]; models: LineModel[]; manpower: Plan | null;
+  lines: CapLine[]; models: LineModel[]; manpower: Plan | null; made: Made[];
 };
 type Save = (what: string, f: () => Promise<{ ok: boolean; error?: string }>) => void;
 
@@ -25,9 +25,9 @@ const STATUS = {
 };
 const status = (m: LoadMonth) => STATUS[m.perDay <= 0 ? "none" : m.util > 1 ? "over" : m.util > 0.9 ? "tight" : "ok"];
 
-const TABS = [["load", "Utilization"], ["men", "Manpower"], ["setup", "Lines & models"]] as const;
+const TABS = [["load", "Utilization"], ["oee", "Takt & OEE"], ["men", "Manpower"], ["setup", "Lines & models"]] as const;
 
-export function CapacityView({ months, wd, planSaved, hasStock, products, prod, lines, models, manpower }: Props) {
+export function CapacityView({ months, wd, planSaved, hasStock, products, prod, lines, models, manpower, made }: Props) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState("");
@@ -192,6 +192,8 @@ export function CapacityView({ months, wd, planSaved, hasStock, products, prod, 
         </div>
       )}
 
+      {tab === "oee" && <TaktOee loads={loads} models={live} made={made} k={k} month={label(months[k])} days={wd[k]} />}
+
       {tab === "men" && (
         <div className="card p-4">
           <div className="mb-3 flex flex-wrap items-end gap-4">
@@ -233,6 +235,81 @@ export function CapacityView({ months, wd, planSaved, hasStock, products, prod, 
       )}
 
       {tab === "setup" && <Setup loads={loads} products={products} models={live} loose={loose} save={save} pending={pending} />}
+    </div>
+  );
+}
+
+/** Is the plan possible? Required OEE at 1, 2, 3 shifts a day against what the line reaches now. */
+function TaktOee({ loads, models, made, k, month, days }: { loads: ReturnType<typeof lineLoad>[]; models: LineModel[]; made: Made[]; k: number; month: string; days: number }) {
+  return (
+    <div className="card p-4">
+      <p className="text-sm text-slate-600">
+        <b className="text-slate-900">{month}:</b> can each line make its plan? <b>Required OEE</b> must be lower than <b>OEE now</b>.
+      </p>
+      <div className="mt-3 overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-slate-200 text-left text-[11px] uppercase tracking-wide text-slate-500">
+              <th className="sticky left-0 bg-white py-2 pr-3">Assembly line</th>
+              <th className="px-3">OEE now</th>
+              {[1, 2, 3].map((s) => <th key={s} className="min-w-32 px-3">{s} shift{s > 1 ? "s" : ""} / day<div className="font-normal normal-case">required OEE · takt time</div></th>)}
+              <th className="min-w-44 px-3">Result</th>
+            </tr>
+          </thead>
+          <tbody>
+            {loads.map((l) => {
+              const need = lineNeed(l, k, days);
+              const real = actualOee(l.line, models, made);
+              const guess = guessOee(l.line);
+              const now = real?.oee ?? guess;
+              const fits = (o: number | null) => o !== null && now !== null && o <= now;
+              const first = need.find((n) => fits(n.oee));
+              const last = need.at(-1);
+              const noCt = need.length > 0 && last!.oee === null;
+              return (
+                <tr key={l.line.id} className="border-t border-slate-100 align-top">
+                  <td className="sticky left-0 bg-white py-2.5 pr-3"><span className="font-semibold text-slate-900">{l.line.name}</span><span className="block text-[11px] text-slate-500">{l.line.cycle_time_sec ? `cycle ${l.line.cycle_time_sec} sec` : "no cycle time"}{need.length > 0 && ` · ${fmt(Math.round(l.months[k].qty))} pcs`}</span></td>
+                  <td className="px-3 py-2.5">
+                    {now === null ? <span className="text-slate-300">—</span> : <b className="text-base tabular-nums text-slate-900">{pct(now)}</b>}
+                    {real ? <span className="block text-[11px] font-semibold text-emerald-700">Actual · {real.shifts} shift{real.shifts > 1 ? "s" : ""}{guess !== null && <span className="block font-normal text-slate-400">Andaza was {pct(guess)}</span>}</span> : guess !== null && <span className="block text-[11px] text-amber-800">Andaza (Excel se)</span>}
+                  </td>
+                  {[0, 1, 2].map((i) => {
+                    const n = need[i];
+                    return (
+                      <td key={i} className="px-3 py-2.5">
+                        {!n ? <span className="text-slate-300">—</span> : (
+                          <>
+                            <span className={`text-base font-bold tabular-nums ${n.oee === null || now === null ? "text-slate-700" : fits(n.oee) ? "text-emerald-700" : "text-rose-700"}`}>{n.oee === null ? "?" : pct(n.oee)}</span>
+                            {n.oee !== null && now !== null && <span className={`ml-1.5 text-[11px] font-semibold ${fits(n.oee) ? "text-emerald-700" : "text-rose-700"}`}>{fits(n.oee) ? "OK" : "Not enough"}</span>}
+                            <span className="block text-[11px] tabular-nums text-slate-500">1 pc every {fmt1(n.takt)} sec{n.shifts !== i + 1 && ` (${n.shifts} shift)`}</span>
+                          </>
+                        )}
+                      </td>
+                    );
+                  })}
+                  <td className="px-3 py-2.5 text-xs">
+                    {!need.length ? <span className="text-slate-400">No plan this month</span>
+                      : noCt ? <span className="text-amber-800">Add the cycle time in Lines & models</span>
+                      : now === null ? <span className="text-amber-800">Add actual pcs / shift in Lines & models</span>
+                      : first ? <span className="font-semibold text-emerald-700">Possible with {first.shifts} shift{first.shifts > 1 ? "s" : ""} / day</span>
+                      : <span className="font-semibold text-rose-700">Not possible even with {last!.shifts} shift{last!.shifts > 1 ? "s" : ""} / day: about {fmt(Math.ceil(l.months[k].qty * (1 - now / last!.oee!)))} pcs short</span>}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <details className="mt-4 rounded-xl bg-slate-50 p-3 text-sm text-slate-600">
+        <summary className="cursor-pointer font-semibold text-slate-800">What these mean</summary>
+        <ul className="mt-2 list-disc space-y-1 pl-5">
+          <li><b>Takt time</b> = work time ÷ plan qty: one piece must come out every so many seconds.</li>
+          <li><b>Required OEE</b> = plan qty × cycle time ÷ work time: how well the line must run for the plan. Over 100% can never be done.</li>
+          <li><b>Andaza (Excel se)</b> = your actual pcs / shift × cycle time ÷ shift time. It is a guess, not a measured OEE.</li>
+          <li><b>Actual OEE</b> = OK pieces × cycle time ÷ shift time, from the last 30 days of <Link className="underline" href="/daily">Daily production</Link>. It replaces the andaza by itself as soon as a shift of that line is entered. Each shift entered counts as a full shift.</li>
+          <li>Work time here is the full shift (7 h = 25,200 sec), without the 90%: the losses are what OEE measures.</li>
+        </ul>
+      </details>
     </div>
   );
 }

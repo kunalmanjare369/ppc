@@ -44,3 +44,47 @@ export function lineLoad(line: CapLine, all: LineModel[], prod: Record<string, n
 
 /** % of a model's production that is aligned to a line: 0 = on no line, under 100 = part of it is on no line */
 export const aligned = (product_id: string, all: LineModel[]) => Math.min(100, all.reduce((a, m) => a + (m.product_id === product_id ? m.share_pct : 0), 0));
+
+// ---------- Takt time and OEE ----------
+// takt time    = work time ÷ pieces needed            (a piece must come out every … seconds)
+// required OEE = plan qty × cycle time ÷ work time    (known when planning)
+// actual OEE   = OK pieces × cycle time ÷ work time   (known after production, from Daily production)
+// Work time is the full shift here (7 h = 25,200 sec): the 90% of the formula above is itself an assumed OEE.
+
+/** share of the shift; null when a needed cycle time is missing */
+export type Need = { shifts: number; takt: number; oee: number | null };
+export function lineNeed(load: LineLoad, k: number, days: number): Need[] {
+  const { line, models } = load;
+  const qty = load.months[k].qty;
+  if (!(qty > 0) || !(days > 0)) return [];
+  let work: number | null = 0; // seconds at cycle time, no losses
+  for (const m of models) {
+    if (!m.qty[k]) continue;
+    const ct = m.cycle_time_sec ?? line.cycle_time_sec;
+    work = ct && work !== null ? work + m.qty[k] * ct : null;
+  }
+  // 1, 2, 3 shifts a day, up to what the line can run
+  return [1, 2, 3].filter((s) => s - 1 < line.max_shifts).map((s) => {
+    const shifts = Math.min(s, line.max_shifts);
+    const time = days * shifts * line.work_hours * 3600;
+    return { shifts, takt: time / qty, oee: work === null ? null : work / time };
+  });
+}
+
+/** OEE guessed from the pcs / shift typed for the line (the planner's Excel), until real production is entered */
+export const guessOee = (l: CapLine) => (l.cycle_time_sec && l.per_shift_capacity ? (l.per_shift_capacity * l.cycle_time_sec) / (l.work_hours * 3600) : null);
+
+export type Made = { prod_date: string; shift: string; line_id: string | null; product_id: string; actual_qty: number };
+/** Actual OEE of a line over the shifts entered in Daily production; a shift with a model without cycle time is left out. */
+export function actualOee(l: CapLine, models: LineModel[], made: Made[]): { oee: number; shifts: number } | null {
+  const byShift = new Map<string, number | null>(); // seconds of good pieces
+  for (const e of made) {
+    if (e.line_id !== l.id) continue;
+    const key = e.prod_date + "|" + e.shift;
+    const ct = models.find((m) => m.line_id === l.id && m.product_id === e.product_id)?.cycle_time_sec ?? l.cycle_time_sec;
+    const sum = byShift.has(key) ? byShift.get(key)! : 0;
+    byShift.set(key, ct && sum !== null ? sum + e.actual_qty * ct : null);
+  }
+  const ok = [...byShift.values()].filter((s): s is number => s !== null);
+  return ok.length ? { oee: ok.reduce((a, s) => a + s, 0) / (ok.length * l.work_hours * 3600), shifts: ok.length } : null;
+}

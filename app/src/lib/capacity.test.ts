@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { aligned, lineLoad, pcsPerShift, type CapLine, type LineModel } from "./capacity.ts";
+import { actualOee, aligned, guessOee, lineLoad, lineNeed, pcsPerShift, type CapLine, type LineModel } from "./capacity.ts";
 
 const line = (o: Partial<CapLine>): CapLine => ({ id: "L", name: "L", per_shift_capacity: 0, man_per_shift: 0, cycle_time_sec: null, shift_minutes: 378, work_hours: 7, efficiency_pct: 90, max_shifts: 3, fixed_shifts: null, ...o });
 const model = (o: Partial<LineModel>): LineModel => ({ product_id: "p", line_id: "L", share_pct: 100, cycle_time_sec: null, ...o });
@@ -44,4 +44,33 @@ test("share, fixed shifts and alignment", () => {
 
 test("a model with production on a line without capacity is flagged", () => {
   assert.equal(lineLoad(line({}), [model({})], { p: [5] }, [26], "actual").noCapacity, true);
+});
+
+test("takt and required OEE: TM Ventilation, workbook Dec-26", () => {
+  const l = line({ per_shift_capacity: 550, cycle_time_sec: 37 });
+  const n = lineNeed(lineLoad(l, [model({})], { p: [50926] }, [26], "actual"), 0, 26);
+  assert.equal(n.length, 3);
+  near(n[2].takt, (26 * 3 * 25200) / 50926); // 38.6 sec
+  near(n[2].oee!, 0.9586);
+  near(n[0].oee!, n[2].oee! * 3); // one shift needs three times as much
+  near(guessOee(l)!, 0.8075); // 550 of 681: under 96%, so not possible
+});
+
+test("required OEE: limits and missing cycle time", () => {
+  const load = (l: CapLine, ms: LineModel[]) => lineNeed(lineLoad(l, ms, { p: [1000], q: [1000] }, [25], "cycle"), 0, 25);
+  assert.deepEqual(load(line({ cycle_time_sec: 60, max_shifts: 1.5 }), [model({})]).map((x) => x.shifts), [1, 1.5]);
+  assert.equal(load(line({ cycle_time_sec: null }), [model({})])[0].oee, null); // takt still known
+  near(load(line({ cycle_time_sec: 60 }), [model({}), model({ product_id: "q", cycle_time_sec: 120 })])[0].oee!, (1000 * 60 + 1000 * 120) / (25 * 25200));
+  assert.deepEqual(load(line({ cycle_time_sec: 60 }), []), []);
+});
+
+test("actual OEE from daily production: OK pieces, per shift, only this line", () => {
+  const l = line({ cycle_time_sec: 40 });
+  const e = (o: object) => ({ prod_date: "2026-12-01", shift: "A", line_id: "L", product_id: "p", actual_qty: 0, ...o });
+  near(actualOee(l, [], [e({ actual_qty: 450 })])!.oee, 0.714);
+  const r = actualOee(l, [model({ product_id: "q", cycle_time_sec: 80 })], [e({ actual_qty: 225 }), e({ product_id: "q", actual_qty: 112.5 }), e({ shift: "B" }), e({ line_id: "M", actual_qty: 900 })])!;
+  near(r.oee, 0.357); // two models in shift A count as one shift; shift B made nothing
+  assert.equal(r.shifts, 2);
+  assert.equal(actualOee(line({}), [], [e({ actual_qty: 5 })]), null); // no cycle time
+  assert.equal(actualOee(l, [], []), null);
 });
