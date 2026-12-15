@@ -4,7 +4,8 @@ import { createClient } from "@/lib/supabase/server";
 import type { PlanData, Plan } from "@/lib/engine";
 import { latestDemand, partKey, type Customer, type CustLocation, type CustPart, type Schedule, type ScheduleLine, type ShipTo } from "@/lib/demand";
 import { poRates } from "@/lib/price";
-import type { Holiday, PlanRec, Prod, ProdPlanData, Stock } from "@/lib/prodplan";
+import { makesHere, type DayData, type DayLine, type DayMade, type DayMark, type DayModel } from "@/lib/daycheck";
+import { planRows, planSettings, planStart, type Holiday, type PlanRec, type Prod, type ProdPlanData, type Stock } from "@/lib/prodplan";
 
 async function all<T>(q: PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {
   const { data, error } = await q;
@@ -101,7 +102,7 @@ export async function loadProdPlan(): Promise<ProdPlanData> {
   const sb = await createClient();
   const [data, products, stock, plans, holidays, poRate] = await Promise.all([
     loadDemandData(),
-    all<Prod>(sb.from("products").select("id, code, name, customer, pack_size, price").eq("active", true).order("code")),
+    all<Prod>(sb.from("products").select("id, code, name, customer, pack_size, price, line_id").eq("active", true).order("code")),
     all<Stock>(sb.from("fg_stock").select("product_id, kind, qty, as_on").in("kind", ["mfg", "mwip", "mwh", "mtr"])),
     all<PlanRec>(sb.from("prod_plans").select("*")),
     all<Holiday>(sb.from("holidays").select("day, name").order("day")),
@@ -117,4 +118,42 @@ export async function loadProdPlan(): Promise<ProdPlanData> {
     for (const [month, c] of d.cells) m[month] = (m[month] ?? 0) + c.qty;
   }
   return { products: products.map((p) => ({ ...p, price: p.price ?? poRate[p.id] ?? null })), demand, stock, plans, holidays };
+}
+
+/** Plan vs actual of the month of this date: the production plan per FG, what was made, and the planner's marks. */
+export async function loadDayData(date: string, data?: ProdPlanData): Promise<DayData> {
+  const sb = await createClient();
+  const month = date.slice(0, 8) + "01";
+  const end = new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)), 0)).toISOString().slice(0, 10);
+  const entries = async () => {
+    const out: DayMade[] = [];
+    for (let i = 0; ; i += 1000) { // the API gives 1000 rows at a time
+      const page = await all<DayMade>(sb.from("daily_production").select("prod_date, line_id, product_id, actual_qty").gte("prod_date", month).lte("prod_date", end).order("id").range(i, i + 999));
+      out.push(...page);
+      if (page.length < 1000) return out;
+    }
+  };
+  const [d, lines, models, made, marks] = await Promise.all([
+    data ?? loadProdPlan(),
+    all<DayLine>(sb.from("lines").select("id, name, under_pct, over_pct").order("sort").order("name")),
+    all<DayModel>(sb.from("line_models").select("product_id, line_id, share_pct")),
+    entries(),
+    all<DayMark>(sb.from("day_checks").select("*").gte("prod_date", month).lte("prod_date", end)),
+  ]);
+  // the saved production plan of the month; not saved yet: as Production planning works it out now
+  const own = planSettings(d, month);
+  let qty: Record<string, number> = own.saved?.result ?? {};
+  if (!own.saved) {
+    const first = planStart(d.stock).month;
+    const ahead = planRows(d, first, planSettings(d, first).set);
+    const k = ahead.ms.slice(0, -1).indexOf(month);
+    const rows = k >= 0 ? ahead.rows : planRows(d, month, own.set).rows;
+    qty = Object.fromEntries(rows.map((r) => [r.p.id, r.proj[Math.max(0, k)].prod]));
+  }
+  const main = new Map(d.products.map((p) => [p.id, p.line_id]));
+  return {
+    date, holidays: d.holidays.map((h) => h.day), wd: own.set.wd, month: qty, planSaved: !!own.saved, lines,
+    models: models.filter((m) => main.has(m.product_id) && makesHere(m, main.get(m.product_id))),
+    products: d.products.map(({ id, code, name }) => ({ id, code, name })), made, marks,
+  };
 }

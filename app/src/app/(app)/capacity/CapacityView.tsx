@@ -3,6 +3,9 @@ import { Fragment, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { deleteRows, saveRows } from "@/app/actions";
+import { Num, type NumProps } from "@/components/Num";
+import { PlanCheck } from "@/components/PlanCheck";
+import type { DayData } from "@/lib/daycheck";
 import { fmt1, type Plan } from "@/lib/engine";
 import { fmt } from "@/lib/format";
 import { actualOee, actualVsCycle, aligned, guessOee, lineLoad, lineNeed, menTotal as wholeMen, pcsPerShift, shiftPlan, type Basis, type CapLine, type LineModel, type LoadMonth, type Made } from "@/lib/capacity";
@@ -10,7 +13,7 @@ import { actualOee, actualVsCycle, aligned, guessOee, lineLoad, lineNeed, menTot
 type P = { id: string; code: string; name: string; customer: string | null };
 type Props = {
   months: string[]; wd: number[]; planSaved: boolean; hasStock: boolean; products: P[]; prod: Record<string, number[]>;
-  lines: CapLine[]; models: LineModel[]; manpower: Plan | null; made: Made[];
+  lines: CapLine[]; models: LineModel[]; manpower: Plan | null; made: Made[]; day: DayData; first?: string;
 };
 type Save = (what: string, f: () => Promise<{ ok: boolean; error?: string }>) => void;
 
@@ -25,13 +28,13 @@ const STATUS = {
 };
 const status = (m: LoadMonth) => STATUS[m.perDay <= 0 ? "none" : m.util > 1 ? "over" : m.util > 0.9 ? "tight" : "ok"];
 
-const TABS = [["load", "Utilization"], ["plan", "6-month shift plan"], ["oee", "Takt & OEE"], ["men", "Manpower"], ["setup", "Lines & models"]] as const;
+const TABS = [["load", "Utilization"], ["plan", "6-month shift plan"], ["check", "Plan vs actual"], ["oee", "Takt & OEE"], ["men", "Manpower"], ["setup", "Lines & models"]] as const;
 
-export function CapacityView({ months, wd, planSaved, hasStock, products, prod, lines, models, manpower, made }: Props) {
+export function CapacityView({ months, wd, planSaved, hasStock, products, prod, lines, models, manpower, made, day, first }: Props) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState("");
-  const [tab, setTab] = useState<(typeof TABS)[number][0]>("load");
+  const [tab, setTab] = useState<(typeof TABS)[number][0]>(first === "check" ? "check" : "load");
   const [basis, setBasis] = useState<Basis>("cycle");
   const [k, setK] = useState(0); // month of the tiles
   const [open, setOpen] = useState<string | null>(null);
@@ -193,6 +196,14 @@ export function CapacityView({ months, wd, planSaved, hasStock, products, prod, 
       )}
 
       {tab === "plan" && <SixMonths loads={loads} months={months} wd={wd} basis={basis} manpower={manpower} few={few ? `${planned.length} of ${products.length}` : ""} save={save} toSetup={() => setTab("setup")} />}
+
+      {tab === "check" && (
+        <PlanCheck
+          d={day}
+          onDate={(x) => router.push(`/capacity?tab=check&day=${x}`, { scroll: false })}
+          onLimits={(o) => save("limits for all lines", () => saveRows("lines", lines.map((l) => ({ ...l, ...o }))))}
+        />
+      )}
 
       {tab === "oee" && <TaktOee loads={loads} models={live} made={made} k={k} month={label(months[k])} days={wd[k]} />}
 
@@ -518,32 +529,6 @@ function Tile({ title, big, sub, tone }: { title: string; big: string; sub: stri
 }
 
 const Warn = ({ children }: { children: React.ReactNode }) => <div className="rounded-xl bg-amber-50 px-4 py-2.5 text-sm text-amber-900 ring-1 ring-amber-200">{children}</div>;
-
-type NumProps = { name: string; value: number | null; max: number; zero?: boolean; nullable?: boolean; onSet: (v: number | null) => void };
-/** Saved on Enter or when leaving the box; a wrong value goes back to the old one. */
-function Num({ name, value, max, zero, nullable, onSet }: NumProps) {
-  return (
-    <input
-      key={String(value)}
-      aria-label={name}
-      inputMode="decimal"
-      defaultValue={value ?? ""}
-      placeholder={nullable ? "—" : "0"}
-      className="w-20 rounded-lg bg-amber-50 px-2 py-1 text-right text-sm font-semibold tabular-nums text-slate-900 outline-none ring-1 ring-amber-200 focus:ring-2 focus:ring-brand-500"
-      onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
-      onBlur={(e) => {
-        const s = e.target.value.replace(/,/g, "").trim();
-        const v = s === "" ? null : Number(s);
-        const ok = v === null ? nullable : Number.isFinite(v) && v <= max && (zero ? v >= 0 : v > 0);
-        if (!ok) e.target.value = value == null ? "" : String(value);
-        else if (v !== value) {
-          if (v === null) e.target.value = String(value); // a box with a calculated value shows it again when emptied
-          onSet(v);
-        }
-      }}
-    />
-  );
-}
 
 const Field = ({ label, ...p }: Omit<NumProps, "name"> & { label: string }) => (
   <label className="flex flex-col gap-1 text-[11px] font-semibold text-slate-500">{label}<Num name={label} {...p} /></label>

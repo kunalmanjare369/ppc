@@ -1,13 +1,13 @@
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
-import { planForDate, loadPlan } from "@/lib/data";
+import { planForDate, loadDayData, loadPlan } from "@/lib/data";
 import { adherence, computePlan, pct, type DailyEntry } from "@/lib/engine";
 import { fmt } from "@/lib/format";
 import { DailyEntryForm } from "./DailyEntryForm";
 
 export default async function Daily({ searchParams }: PageProps<"/daily">) {
   const sp = await searchParams;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
   const date = typeof sp.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(sp.date) ? sp.date : today;
   const monthStart = date.slice(0, 8) + "01";
   const sb = await createClient();
@@ -19,7 +19,8 @@ export default async function Daily({ searchParams }: PageProps<"/daily">) {
   const data = covering ? await loadPlan(covering.id) : null;
   const r = data ? computePlan(data) : null;
 
-  const [{ data: lines }, { data: products }, { data: dayRows }, { data: monthRows }] = await Promise.all([
+  const [day, { data: lines }, { data: products }, { data: dayRows }, { data: monthRows }] = await Promise.all([
+    loadDayData(date),
     sb.from("lines").select("id,name").order("sort").order("name"),
     sb.from("products").select("id,code,name,line_id").eq("active", true).order("code"),
     sb.from("daily_production").select("*").eq("prod_date", date).order("created_at"),
@@ -61,7 +62,7 @@ export default async function Daily({ searchParams }: PageProps<"/daily">) {
         </form>
       </div>
 
-      <DailyEntryForm date={date} lines={lines ?? []} products={products ?? []} rows={dayRows ?? []} />
+      <DailyEntryForm date={date} lines={lines ?? []} products={products ?? []} rows={dayRows ?? []} day={day} />
 
       <section className="space-y-2">
         <h2 className="font-semibold">

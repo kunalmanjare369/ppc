@@ -61,7 +61,7 @@ export const addMonths = (month: string, n: number) => {
   return d.toISOString().slice(0, 10);
 };
 
-export type Prod = { id: string; code: string; name: string; customer: string | null; pack_size: number | null; price: number | null };
+export type Prod = { id: string; code: string; name: string; customer: string | null; pack_size: number | null; price: number | null; line_id?: string | null };
 export type Stock = { product_id: string; kind: "mfg" | "mwip" | "mwh" | "mtr"; qty: number; as_on: string };
 /** typed by the PPC head for one FG */
 export type Change = { sd?: number; sched?: number; fc?: number };
