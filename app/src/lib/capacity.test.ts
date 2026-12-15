@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { actualOee, aligned, guessOee, lineLoad, lineNeed, pcsPerShift, type CapLine, type LineModel } from "./capacity.ts";
+import { actualOee, aligned, guessOee, lineLoad, lineNeed, menTotal, pcsPerShift, shiftPlan, type CapLine, type LineModel } from "./capacity.ts";
 
-const line = (o: Partial<CapLine>): CapLine => ({ id: "L", name: "L", per_shift_capacity: 0, man_per_shift: 0, cycle_time_sec: null, shift_minutes: 378, work_hours: 7, efficiency_pct: 90, max_shifts: 3, fixed_shifts: null, ...o });
+const line = (o: Partial<CapLine>): CapLine => ({ id: "L", name: "L", per_shift_capacity: 0, man_per_shift: 0, cycle_time_sec: null, shift_minutes: 378, work_hours: 7, efficiency_pct: 90, max_shifts: 3, fixed_shifts: null, now_shifts: null, plan_shifts: null, ...o });
 const model = (o: Partial<LineModel>): LineModel => ({ product_id: "p", line_id: "L", share_pct: 100, cycle_time_sec: null, ...o });
 const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 0.005, `${a} != ${b}`);
 
@@ -73,4 +73,40 @@ test("actual OEE from daily production: OK pieces, per shift, only this line", (
   assert.equal(r.shifts, 2);
   assert.equal(actualOee(line({}), [], [e({ actual_qty: 5 })]), null); // no cycle time
   assert.equal(actualOee(l, [], []), null);
+});
+
+const WD = [26, 26, 26, 26, 27, 26];
+const planOf = (l: CapLine, qty: number[]) => shiftPlan(lineLoad(l, [model({})], { p: qty }, WD, "actual"), WD);
+
+test("shift plan: SVL in the workbook, heavy February covered by stock made in January", () => {
+  const p = planOf(line({ per_shift_capacity: 450, man_per_shift: 3 }), [12587, 14428, 27754, 17397, 16575, 16805]);
+  assert.deepEqual([p.needed, p.plan, p.men], [2, 2, 6]);
+  assert.deepEqual(p.months.map((m) => m.make), [12587, 18782, 23400, 17397, 16575, 16805]);
+  assert.deepEqual(p.months.map((m) => m.stock), [0, 4354, 0, 0, 0, 0]); // not more or earlier than needed
+  assert.ok(p.months.every((m) => m.short === 0));
+});
+
+test("shift plan: too few shifts typed = short, carried until it is made", () => {
+  const p = planOf(line({ per_shift_capacity: 450, man_per_shift: 3, plan_shifts: 1.5 }), [12587, 14428, 27754, 17397, 16575, 16805]);
+  assert.equal(p.needed, 2);
+  assert.equal(p.men, 4.5);
+  assert.deepEqual(p.months.map((m) => m.short), [0, 0, 2119, 1966, 316, 0]);
+  assert.equal(planOf(line({ per_shift_capacity: 450, plan_shifts: 0 }), [100, 0, 0, 0, 0, 0]).months[5].short, 100);
+});
+
+test("shift plan: more than 3 shifts needed (TM Ventilation)", () => {
+  const p = planOf(line({ per_shift_capacity: 550, man_per_shift: 4 }), [50926, 58872, 71108, 58900, 59754, 60608]);
+  assert.deepEqual([p.needed, p.men], [4.5, 18]);
+  assert.equal(p.months[5].short, 360168 - 550 * 3 * 157); // the line itself stays at 3
+});
+
+test("shift plan: whole workbook = 62 people, rounded once on the total", () => {
+  const all: [number[], number, number][] = [
+    [[359, 400, 495, 394, 400, 406], 75, 1], [[12587, 14428, 27754, 17397, 16575, 16805], 450, 3], [[50926, 58872, 71108, 58900, 59754, 60608], 550, 4],
+    [[1445, 1700, 2009, 1675, 1700, 1725], 145, 1], [[7275, 8154, 11801, 8282, 8400, 8518], 550, 4], [[7300, 7500, 7500, 7500, 7500, 7500], 230, 3],
+    [[1777, 5778, 8829, 6092, 6179, 6266], 150, 2], [[22513, 33441, 50616, 41571, 38069, 38574], 700, 6], [[0, 0, 2595, 4036, 1683, 1715], 400, 5], [[926, 825, 813, 830, 1030, 1045], 100, 3],
+  ];
+  const plans = all.map(([q, pcs, men]) => planOf(line({ per_shift_capacity: pcs, man_per_shift: men }), q));
+  plans.push(shiftPlan(lineLoad(line({ man_per_shift: 3, fixed_shifts: 1 }), [], {}, WD, "actual"), WD)); // Pad Printing
+  assert.equal(menTotal(plans, 3), 62);
 });

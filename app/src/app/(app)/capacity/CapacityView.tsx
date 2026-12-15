@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { deleteRows, saveRows } from "@/app/actions";
 import { fmt1, type Plan } from "@/lib/engine";
 import { fmt } from "@/lib/format";
-import { actualOee, actualVsCycle, aligned, guessOee, lineLoad, lineNeed, pcsPerShift, type Basis, type CapLine, type LineModel, type LoadMonth, type Made } from "@/lib/capacity";
+import { actualOee, actualVsCycle, aligned, guessOee, lineLoad, lineNeed, menTotal as wholeMen, pcsPerShift, shiftPlan, type Basis, type CapLine, type LineModel, type LoadMonth, type Made } from "@/lib/capacity";
 
 type P = { id: string; code: string; name: string; customer: string | null };
 type Props = {
@@ -25,7 +25,7 @@ const STATUS = {
 };
 const status = (m: LoadMonth) => STATUS[m.perDay <= 0 ? "none" : m.util > 1 ? "over" : m.util > 0.9 ? "tight" : "ok"];
 
-const TABS = [["load", "Utilization"], ["oee", "Takt & OEE"], ["men", "Manpower"], ["setup", "Lines & models"]] as const;
+const TABS = [["load", "Utilization"], ["plan", "6-month shift plan"], ["oee", "Takt & OEE"], ["men", "Manpower"], ["setup", "Lines & models"]] as const;
 
 export function CapacityView({ months, wd, planSaved, hasStock, products, prod, lines, models, manpower, made }: Props) {
   const router = useRouter();
@@ -192,6 +192,8 @@ export function CapacityView({ months, wd, planSaved, hasStock, products, prod, 
         </div>
       )}
 
+      {tab === "plan" && <SixMonths loads={loads} months={months} wd={wd} basis={basis} manpower={manpower} few={few ? `${planned.length} of ${products.length}` : ""} save={save} toSetup={() => setTab("setup")} />}
+
       {tab === "oee" && <TaktOee loads={loads} models={live} made={made} k={k} month={label(months[k])} days={wd[k]} />}
 
       {tab === "men" && (
@@ -235,6 +237,99 @@ export function CapacityView({ months, wd, planSaved, hasStock, products, prod, 
       )}
 
       {tab === "setup" && <Setup loads={loads} products={products} models={live} loose={loose} save={save} pending={pending} />}
+    </div>
+  );
+}
+
+/** One shift number per line for all 6 months, the people that needs, and whether every month is covered. */
+function SixMonths({ loads, months, wd, basis, manpower, few, save, toSetup }: { loads: ReturnType<typeof lineLoad>[]; months: string[]; wd: number[]; basis: Basis; manpower: Plan | null; few: string; save: Save; toSetup: () => void }) {
+  const rows = loads.map((l) => ({ l: l.line, noCap: l.noCapacity, p: shiftPlan(l, wd) }));
+  const absent = manpower?.absenteeism_men ?? 0;
+  const have = manpower?.available_manpower ?? 0;
+  const need = wholeMen(rows.map((r) => r.p), absent);
+  const more = Math.ceil(need - have);
+  const tooMany = rows.filter((r) => r.p.needed > r.l.max_shifts);
+  const busy = rows.filter((r) => r.p.months.some((m) => m.need > 0));
+  const sh = (n: number) => `${fmt(Math.round(n * 100) / 100)} shift${n === 1 ? "" : "s"}`;
+  return (
+    <div className="space-y-3">
+      <div className="card flex flex-wrap items-center gap-x-8 gap-y-2 p-4">
+        <div><div className="text-xs font-semibold text-slate-500">Men needed, same for 6 months</div><div className="text-3xl font-bold tabular-nums text-slate-900">{need}</div></div>
+        {manpower ? (
+          <>
+            <div><div className="text-xs font-semibold text-slate-500">Available now</div><div className="text-3xl font-bold tabular-nums text-slate-900">{have}</div></div>
+            <div><div className="text-xs font-semibold text-slate-500">Contract</div><div className={`text-3xl font-bold tabular-nums ${more > 0 ? "text-rose-700" : few ? "text-slate-400" : "text-emerald-700"}`}>{more <= 0 && few ? "Not known yet" : more > 0 ? `Take ${more} more` : more < 0 ? `${-more} free` : "Exact"}</div></div>
+          </>
+        ) : <p className="text-sm text-slate-500">Men available are not set: create or import a plan in Plans (S&OP).</p>}
+        <p className="max-w-md text-xs text-slate-500">
+          With {absent} men for absenteeism. Rounded up once, on the total.{" "}
+          {basis === "cycle" ? <>Uses the cycle-time formula. For a contract, also look at <b>Actual pcs / shift</b> (chosen at the top): it is what the lines really make.</> : "Uses your actual pcs / shift."}
+        </p>
+      </div>
+      {few && <Warn><b>Do not take people on contract with this number yet:</b> only {few} FGs have a production plan. Upload all customers&apos; schedules first.</Warn>}
+      {tooMany.map(({ l, p }) => (
+        <div key={l.id} role="alert" className="rounded-xl bg-rose-50 px-4 py-2.5 text-sm text-rose-900 ring-1 ring-rose-200">
+          <b>{l.name} needs {sh(p.needed)} a day, but it can run only {fmt1(l.max_shifts)}.</b> Put some of its models on another line{l.plan_shifts == null && "; the men are counted for all the shifts needed"}.{" "}
+          <button type="button" className="font-semibold underline" onClick={toSetup}>Lines & models</button>
+        </div>
+      ))}
+
+      <div className="card overflow-x-auto p-4">
+        <table className="w-full text-right text-sm tabular-nums">
+          <thead>
+            <tr className="border-b border-slate-200 text-[11px] uppercase tracking-wide text-slate-500">
+              <th className="sticky left-0 bg-white py-2 pr-3 text-left">Shifts / day</th><th className="px-3">Now</th><th className="px-3">Needed</th><th className="px-3">Plan, 6 months</th><th className="px-3 text-left">Change</th><th className="px-3">Men / shift</th><th className="px-3">Men</th><th className="min-w-44 px-3 text-left">Result</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ l, p, noCap }) => {
+              const diff = l.now_shifts == null || (p.plan === 0 && l.plan_shifts == null) ? null /* no plan uploaded: no advice */ : Math.round((p.plan - l.now_shifts) * 100) / 100;
+              const late = p.months.reduce((a, m, i) => (m.short > p.months[a].short ? i : a), 0);
+              const set = (what: string, o: Partial<CapLine>) => save(`${l.name}: ${what}`, () => saveRows("lines", [{ ...l, ...o }]));
+              return (
+                <tr key={l.id} className="border-t border-slate-100">
+                  <td className="sticky left-0 bg-white py-2 pr-3 text-left font-semibold text-slate-900">{l.name}</td>
+                  <td className="px-3"><Num name={`${l.name}: shifts now`} value={l.now_shifts} max={3} zero nullable onSet={(v) => set("shifts now", { now_shifts: v })} /></td>
+                  <td className="px-3">{fmt1(p.needed)}</td>
+                  <td className="px-3"><Num name={`${l.name}: planned shifts`} value={p.plan} max={l.max_shifts} zero nullable onSet={(v) => set(v === null ? "plan = needed" : "planned shifts", { plan_shifts: v })} />{l.plan_shifts != null && <button type="button" className="block w-full pt-0.5 text-right text-[11px] text-slate-500 underline" onClick={() => set("plan = needed", { plan_shifts: null })}>use {fmt1(p.needed)}</button>}</td>
+                  <td className={`px-3 text-left font-semibold ${!diff ? "text-slate-400" : diff > 0 ? "text-rose-700" : "text-emerald-700"}`}>{diff === null ? "—" : diff === 0 ? "Same" : `${diff > 0 ? "▲ Increase" : "▼ Reduce"} ${fmt(Math.abs(diff))}`}</td>
+                  <td className="px-3 text-slate-500">{l.man_per_shift}</td>
+                  <td className="px-3 font-semibold">{fmt1(p.men)}</td>
+                  <td className="px-3 text-left text-xs">
+                    {noCap ? <span className="text-amber-800">Add pcs / shift in Lines & models</span>
+                      : p.months.every((m) => m.need === 0) ? <span className="text-slate-400">No plan uploaded</span>
+                      : p.months[late].short > 0 ? <span className="font-semibold text-rose-700">{fmt(p.months[late].short)} pcs short by end of {label(months[late])}</span>
+                      : <span className="font-semibold text-emerald-700">Every month covered</span>}
+                  </td>
+                </tr>
+              );
+            })}
+            <tr className="border-t border-slate-100"><td className="sticky left-0 bg-white py-2 pr-3 text-left">Absenteeism cover</td><td colSpan={5} /><td className="px-3 font-semibold">{absent}</td><td /></tr>
+          </tbody>
+          <tfoot><tr className="border-t-2 border-slate-300 font-bold"><td className="sticky left-0 bg-white py-2 pr-3 text-left">Total, rounded up</td><td colSpan={5} /><td className="px-3 text-base">{need}</td><td /></tr></tfoot>
+        </table>
+      </div>
+
+      {busy.length > 0 && (
+        <div className="card overflow-x-auto p-4">
+          <h2 className="font-semibold text-slate-900">Check of every month</h2>
+          <table className="mt-2 w-full text-right text-sm tabular-nums">
+            <thead>
+              <tr className="border-b border-slate-200 text-[11px] uppercase tracking-wide text-slate-500"><th className="sticky left-0 bg-white py-2 pr-3 text-left">Assembly line</th><th className="px-3 text-left">Pcs</th>{months.map((m) => <th key={m} className="min-w-24 px-3">{label(m)}</th>)}</tr>
+            </thead>
+            <tbody>
+              {busy.map(({ l, p }) => (["need", "make", "stock"] as const).map((key, i) => (
+                <tr key={l.id + key} className={i === 0 ? "border-t border-slate-200" : ""}>
+                  <td className="sticky left-0 bg-white py-1 pr-3 text-left font-semibold text-slate-900">{i === 0 && l.name}</td>
+                  <td className="px-3 text-left text-xs text-slate-500">{["Requirement", "Production", "Stock left"][i]}</td>
+                  {p.months.map((m, k) => <td key={k} className={`px-3 py-1 ${key === "stock" && m.short > 0 ? "bg-rose-50 font-bold text-rose-700" : key === "stock" ? "text-emerald-700" : ""}`}>{key === "stock" && m.short > 0 ? `${fmt(m.short)} short` : fmt(Math.round(m[key]))}</td>)}
+                </tr>
+              )))}
+            </tbody>
+          </table>
+          <p className="mt-3 text-xs text-slate-500">Requirement = quantity of the production plan (safety and FG stock are already in it). Stock left = pieces made early for a heavier month. Production stops when nothing more is needed, so no extra stock is built: those people can help on another line. A shortage is carried to the next month.</p>
+        </div>
+      )}
     </div>
   );
 }
@@ -438,7 +533,10 @@ function Num({ name, value, max, zero, nullable, onSet }: NumProps) {
         const v = s === "" ? null : Number(s);
         const ok = v === null ? nullable : Number.isFinite(v) && v <= max && (zero ? v >= 0 : v > 0);
         if (!ok) e.target.value = value == null ? "" : String(value);
-        else if (v !== value) onSet(v);
+        else if (v !== value) {
+          if (v === null) e.target.value = String(value); // a box with a calculated value shows it again when emptied
+          onSet(v);
+        }
       }}
     />
   );
