@@ -1,13 +1,10 @@
 import { createClient } from "@/lib/supabase/server";
-import { listPlans, loadDayData, loadProdPlan } from "@/lib/data";
+import { listPlans, loadProdPlan } from "@/lib/data";
 import { planRows, planSettings, planStart } from "@/lib/prodplan";
 import type { CapLine, LineModel, Made } from "@/lib/capacity";
 import { CapacityView } from "./CapacityView";
 
-export default async function Capacity({ searchParams }: PageProps<"/capacity">) {
-  const sp = await searchParams;
-  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-  const date = typeof sp.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(sp.day) && !isNaN(Date.parse(sp.day)) ? sp.day : today;
+export default async function Capacity() {
   const sb = await createClient();
   const from = new Date();
   from.setDate(from.getDate() - 30);
@@ -21,7 +18,6 @@ export default async function Capacity({ searchParams }: PageProps<"/capacity">)
   ]);
   const failed = lines.error ?? models.error ?? made.error;
   if (failed) throw new Error(failed.message);
-  const day = await loadDayData(date, data);
   // the same month and settings Production planning opens with (the saved plan if there is one)
   const { month } = planStart(data.stock);
   const { saved, set } = planSettings(data, month);
@@ -43,8 +39,6 @@ export default async function Capacity({ searchParams }: PageProps<"/capacity">)
         models={models.data as LineModel[]}
         manpower={plans[0] ?? null}
         made={made.data as Made[]}
-        day={day}
-        first={typeof sp.tab === "string" ? sp.tab : undefined}
       />
     </div>
   );
