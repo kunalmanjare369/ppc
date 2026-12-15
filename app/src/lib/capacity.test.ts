@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { aligned, lineLoad, pcsPerShift, type CapLine, type LineModel } from "./capacity.ts";
 
-const line = (o: Partial<CapLine>): CapLine => ({ id: "L", name: "L", per_shift_capacity: 0, man_per_shift: 0, cycle_time_sec: null, shift_minutes: 378, max_shifts: 3, fixed_shifts: null, ...o });
+const line = (o: Partial<CapLine>): CapLine => ({ id: "L", name: "L", per_shift_capacity: 0, man_per_shift: 0, cycle_time_sec: null, shift_minutes: 378, work_hours: 7, efficiency_pct: 90, max_shifts: 3, fixed_shifts: null, ...o });
 const model = (o: Partial<LineModel>): LineModel => ({ product_id: "p", line_id: "L", share_pct: 100, cycle_time_sec: null, ...o });
 const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 0.005, `${a} != ${b}`);
 

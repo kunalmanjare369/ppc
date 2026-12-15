@@ -1,25 +1,26 @@
 // Capacity utilization and manpower per assembly line (the planner's "Shift Calculation" + "Manpower Calculation" sheets):
-//   pcs / shift   = net minutes × 60 ÷ cycle time × line efficiency   (or the capacity typed for the line)
+//   pcs / shift   = work hours × 60 × 60 × efficiency % ÷ cycle time   (7 h × 3600 × 90% ÷ 40 sec = 567; or the actual pcs typed for the line)
+//                   shift_minutes = work hours × 60 × efficiency %, kept by the database
 //   shifts needed = Σ production qty of the line's models ÷ pcs / shift
 //   shifts / day  = shifts needed ÷ working days
 //   utilization   = shifts / day ÷ shifts the line can run per day
 //   men           = men / shift × shifts / day (rounded up to 0.1)
 import { autoShifts, type Line } from "./engine.ts";
 
-export type CapLine = Line & { max_shifts: number; fixed_shifts: number | null };
+export type CapLine = Line & { work_hours: number; efficiency_pct: number; max_shifts: number; fixed_shifts: number | null };
 export type LineModel = { product_id: string; line_id: string; share_pct: number; cycle_time_sec: number | null };
-/** actual = what the line really makes per shift; cycle = net minutes × 60 ÷ cycle time, no losses */
+/** cycle = work time × efficiency ÷ cycle time; actual = what the line really makes per shift */
 export type Basis = "actual" | "cycle";
 
 const at = (l: CapLine, ct: number | null) => (ct ? (l.shift_minutes * 60) / ct : 0);
 
-/** actual capacity ÷ cycle-time capacity; null when the line has no cycle time or no capacity */
-export const efficiency = (l: CapLine) => (l.cycle_time_sec && l.per_shift_capacity ? l.per_shift_capacity / at(l, l.cycle_time_sec) : null);
+/** actual output ÷ cycle-time output; null when the line has no cycle time or no capacity */
+export const actualVsCycle = (l: CapLine) => (l.cycle_time_sec && l.per_shift_capacity ? l.per_shift_capacity / at(l, l.cycle_time_sec) : null);
 
 /** Pieces per shift of a model on a line; a model without its own cycle time runs at the line's. */
 export function pcsPerShift(l: CapLine, modelCt: number | null, basis: Basis): number {
   if (basis === "cycle") return Math.floor(at(l, modelCt ?? l.cycle_time_sec)) || l.per_shift_capacity;
-  if (modelCt) return Math.floor(at(l, modelCt) * (efficiency(l) ?? 1) + 1e-9);
+  if (modelCt) return Math.floor(at(l, modelCt) * (actualVsCycle(l) ?? 1) + 1e-9);
   return l.per_shift_capacity || Math.floor(at(l, l.cycle_time_sec));
 }
 

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { deleteRows, saveRows } from "@/app/actions";
 import { fmt1, type Plan } from "@/lib/engine";
 import { fmt } from "@/lib/format";
-import { aligned, efficiency, lineLoad, pcsPerShift, type Basis, type CapLine, type LineModel, type LoadMonth } from "@/lib/capacity";
+import { actualVsCycle, aligned, lineLoad, pcsPerShift, type Basis, type CapLine, type LineModel, type LoadMonth } from "@/lib/capacity";
 
 type P = { id: string; code: string; name: string; customer: string | null };
 type Props = {
@@ -32,7 +32,7 @@ export function CapacityView({ months, wd, planSaved, hasStock, products, prod, 
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState("");
   const [tab, setTab] = useState<(typeof TABS)[number][0]>("load");
-  const [basis, setBasis] = useState<Basis>("actual");
+  const [basis, setBasis] = useState<Basis>("cycle");
   const [k, setK] = useState(0); // month of the tiles
   const [open, setOpen] = useState<string | null>(null);
 
@@ -74,10 +74,11 @@ export function CapacityView({ months, wd, planSaved, hasStock, products, prod, 
         <label className="ml-auto flex items-center gap-2 text-xs font-semibold text-slate-500">
           Capacity from
           <select className="input py-1.5" value={basis} onChange={(e) => setBasis(e.target.value as Basis)}>
+            <option value="cycle">Cycle time (formula)</option>
             <option value="actual">Actual pcs / shift</option>
-            <option value="cycle">Cycle time (no losses)</option>
           </select>
         </label>
+        <Formula lines={lines} basis={basis} save={save} />
       </div>
 
       {/* what needs attention */}
@@ -181,7 +182,7 @@ export function CapacityView({ months, wd, planSaved, hasStock, products, prod, 
           <details className="mt-4 rounded-xl bg-slate-50 p-3 text-sm text-slate-600">
             <summary className="cursor-pointer font-semibold text-slate-800">How it is calculated</summary>
             <ol className="mt-2 list-decimal space-y-1 pl-5">
-              <li>Pcs / shift = the line&apos;s actual output. From cycle time: net minutes × 60 ÷ cycle time (378 min at 40 sec = 567).</li>
+              <li>Pcs / shift = work hours × 60 × 60 × efficiency % ÷ cycle time (7 h at 90% and 40 sec = 567). Efficiency leaves time for washroom, tea and small stops. “Actual” uses the pcs / shift typed for the line instead.</li>
               <li>Shifts in the month = production qty ÷ pcs / shift, added up for all models of the line.</li>
               <li>Shifts / day = shifts in the month ÷ working days (Sundays and holidays off).</li>
               <li>Utilization % = shifts / day ÷ shifts the line can run per day.</li>
@@ -226,11 +227,36 @@ export function CapacityView({ months, wd, planSaved, hasStock, products, prod, 
               </tfoot>
             </table>
           </div>
+          {basis === "cycle" && <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">Men / shift are those of your actual output. If a line needs more men to reach the cycle-time output, change men / shift in Lines & models, else men needed is too low.</p>}
           <p className="mt-3 text-xs text-slate-500">A part shift counts as part of a man (0.2 shift × 1 man = 0.2), as in your Excel: those people work on another line the rest of the day. On an overloaded line the men are for all the shifts needed, also those over the line&apos;s limit.</p>
         </div>
       )}
 
       {tab === "setup" && <Setup loads={loads} products={products} models={live} loose={loose} save={save} pending={pending} />}
+    </div>
+  );
+}
+
+/** The planner's formula, for all lines at once: hours and efficiency can be typed. */
+function Formula({ lines, basis, save }: { lines: CapLine[]; basis: Basis; save: Save }) {
+  const one = (key: "work_hours" | "efficiency_pct") => (new Set(lines.map((l) => l[key])).size === 1 ? lines[0][key] : null); // null: lines differ
+  const h = one("work_hours"), e = one("efficiency_pct");
+  const all = (what: string, o: Partial<CapLine>) => save(`${what} for all lines`, () => saveRows("lines", lines.map((l) => ({ ...l, ...o }))));
+  const noCt = lines.filter((l) => !l.cycle_time_sec && l.per_shift_capacity > 0);
+  const ex = lines.find((l) => l.cycle_time_sec);
+  return (
+    <div className="w-full border-t border-slate-100 pt-3">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-2 text-sm text-slate-600">
+        <b className="text-slate-900">Pcs / shift =</b>
+        <Num name="Work hours per shift, all lines" value={h} max={12} onSet={(v) => all("Work hours", { work_hours: v! })} /> hours × 60 × 60 ×
+        <Num name="Efficiency %, all lines" value={e} max={100} onSet={(v) => all("Efficiency", { efficiency_pct: v! })} /> %
+        {h != null && e != null && <> = <b className="tabular-nums text-slate-900">{fmt(Math.round(h * 36 * e))} sec</b></>} ÷ cycle time
+        {ex && <span className="text-xs text-slate-500">· {ex.name}: {fmt(Math.round(ex.work_hours * 36 * ex.efficiency_pct))} ÷ {ex.cycle_time_sec} = <b className="text-slate-700">{fmt(pcsPerShift(ex, null, "cycle"))} pcs</b></span>}
+      </div>
+      <p className="mt-1.5 text-xs text-slate-500">
+        {basis === "actual" ? <b className="text-amber-800">Not used now: “Actual pcs / shift” is chosen above. </b> : noCt.length > 0 && <>No cycle time for {noCt.map((l) => l.name).join(", ")}: their actual pcs / shift are used. </>}
+        {(h == null || e == null) && "Lines have different values (see Lines & models); a number typed here sets all of them."}
+      </p>
     </div>
   );
 }
@@ -250,18 +276,19 @@ function Setup({ loads, products, models, loose, save, pending }: { loads: Retur
       <div className="grid items-start gap-3 lg:grid-cols-2">
         {loads.map(({ line: l, models: ms }) => {
           const setLine = (what: string, o: Partial<CapLine>) => save(`${l.name}: ${what}`, () => saveRows("lines", [{ ...l, ...o }]));
-          const eff = efficiency(l);
+          const eff = actualVsCycle(l);
           return (
             <section key={l.id} className="card p-4">
               <div className="flex items-baseline justify-between gap-2">
                 <h2 className="font-semibold text-slate-900">{l.name}</h2>
-                <span className={`text-xs ${eff && eff > 1 ? "font-semibold text-rose-700" : "text-slate-500"}`}>{eff ? `Cycle time gives ${fmt(pcsPerShift(l, null, "cycle"))} / shift · efficiency ${pct(eff)}` : "No cycle time"}</span>
+                <span className={`text-xs ${eff && eff > 1 ? "font-semibold text-rose-700" : "text-slate-500"}`}>{eff ? `Cycle time gives ${fmt(pcsPerShift(l, null, "cycle"))} / shift · actual is ${pct(eff)} of it` : "No cycle time"}</span>
               </div>
               <div className="mt-3 flex flex-wrap gap-3">
                 <Field label="Actual pcs / shift" value={l.per_shift_capacity} max={100000} zero onSet={(v) => setLine("pcs / shift", { per_shift_capacity: v! })} />
                 <Field label="Cycle time (sec)" value={l.cycle_time_sec} max={100000} nullable onSet={(v) => setLine("cycle time", { cycle_time_sec: v })} />
                 <Field label="Men / shift" value={l.man_per_shift} max={500} zero onSet={(v) => setLine("men / shift", { man_per_shift: v! })} />
-                <Field label="Net min / shift" value={l.shift_minutes} max={720} onSet={(v) => setLine("net minutes", { shift_minutes: v! })} />
+                <Field label="Work hours / shift" value={l.work_hours} max={12} onSet={(v) => setLine("work hours", { work_hours: v! })} />
+                <Field label="Efficiency %" value={l.efficiency_pct} max={100} onSet={(v) => setLine("efficiency", { efficiency_pct: v! })} />
                 <Field label="Max shifts / day" value={l.max_shifts} max={3} onSet={(v) => setLine("max shifts", { max_shifts: v! })} />
                 <Field label="Always runs" value={l.fixed_shifts} max={3} nullable onSet={(v) => setLine("fixed shifts", { fixed_shifts: v })} />
               </div>

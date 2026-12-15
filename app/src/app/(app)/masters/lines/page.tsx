@@ -7,7 +7,7 @@ export default async function Lines() {
   return (
     <div className="space-y-3">
       <h1 className="h1">Assembly lines</h1>
-      <p className="muted">Per-shift capacity drives shifts and load. Theoretical capacity = shift minutes × 60 ÷ cycle time; compare it with what the line really does.</p>
+      <p className="muted">Per-shift capacity drives shifts and load. Theoretical capacity = work hours × 3600 × efficiency ÷ cycle time; compare it with what the line really does.</p>
       <LinesGrid initial={data ?? []} />
     </div>
   );
