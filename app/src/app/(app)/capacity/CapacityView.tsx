@@ -1,0 +1,345 @@
+"use client";
+import { Fragment, useState, useTransition } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { deleteRows, saveRows } from "@/app/actions";
+import { fmt1, type Plan } from "@/lib/engine";
+import { fmt } from "@/lib/format";
+import { aligned, efficiency, lineLoad, pcsPerShift, type Basis, type CapLine, type LineModel, type LoadMonth } from "@/lib/capacity";
+
+type P = { id: string; code: string; name: string; customer: string | null };
+type Props = {
+  months: string[]; wd: number[]; planSaved: boolean; hasStock: boolean; products: P[]; prod: Record<string, number[]>;
+  lines: CapLine[]; models: LineModel[]; manpower: Plan | null;
+};
+type Save = (what: string, f: () => Promise<{ ok: boolean; error?: string }>) => void;
+
+const label = (m: string) => new Date(m + "T00:00:00Z").toLocaleDateString("en-GB", { month: "short", year: "2-digit", timeZone: "UTC" }).replace(" ", "-");
+const pct = (u: number) => Math.round(u * 100) + "%";
+/** colour and word together: the word says it without the colour */
+const STATUS = {
+  none: { word: "No plan", bar: "bg-slate-200", text: "text-slate-400", chip: "bg-slate-100 text-slate-500" },
+  ok: { word: "OK", bar: "bg-emerald-500", text: "text-emerald-700", chip: "bg-emerald-100 text-emerald-800" },
+  tight: { word: "Nearly full", bar: "bg-amber-500", text: "text-amber-700", chip: "bg-amber-100 text-amber-800" },
+  over: { word: "Overload", bar: "bg-rose-500", text: "text-rose-700", chip: "bg-rose-100 text-rose-800" },
+};
+const status = (m: LoadMonth) => STATUS[m.perDay <= 0 ? "none" : m.util > 1 ? "over" : m.util > 0.9 ? "tight" : "ok"];
+
+const TABS = [["load", "Utilization"], ["men", "Manpower"], ["setup", "Lines & models"]] as const;
+
+export function CapacityView({ months, wd, planSaved, hasStock, products, prod, lines, models, manpower }: Props) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [msg, setMsg] = useState("");
+  const [tab, setTab] = useState<(typeof TABS)[number][0]>("load");
+  const [basis, setBasis] = useState<Basis>("actual");
+  const [k, setK] = useState(0); // month of the tiles
+  const [open, setOpen] = useState<string | null>(null);
+
+  const save: Save = (what, f) =>
+    start(async () => {
+      const r = await f();
+      setMsg(r.ok ? `Saved: ${what}` : "Error: " + r.error);
+      if (r.ok) router.refresh();
+    });
+
+  const byId = new Map(products.map((p) => [p.id, p]));
+  const live = models.filter((m) => byId.has(m.product_id)); // active FGs only
+  const loads = lines.map((l) => lineLoad(l, live, prod, wd, basis));
+  const planned = products.filter((p) => prod[p.id]?.some((q) => q > 0));
+  const loose = planned.filter((p) => aligned(p.id, live) < 100);
+  const few = planned.length < 10; // ponytail: a fixed limit; most FGs have no customer schedule yet
+  const noCap = loads.filter((l) => l.noCapacity);
+
+  const absent = manpower?.absenteeism_men ?? 0;
+  const available = manpower?.available_manpower ?? 0;
+  const menTotal = months.map((_, i) => loads.reduce((a, l) => a + l.months[i].men, 0) + absent);
+  const gap = (i: number) => Math.ceil(menTotal[i] - available - 1e-9);
+
+  const busiest = loads.filter((l) => l.months[k].qty > 0).sort((a, b) => b.months[k].util - a.months[k].util)[0];
+  const over = loads.filter((l) => l.months[k].util > 1);
+  const total = planned.reduce((a, p) => a + prod[p.id][k], 0);
+
+  return (
+    <div className="space-y-4">
+      {/* month + basis */}
+      <div className="card flex flex-wrap items-center gap-x-6 gap-y-3 p-4">
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Month">
+          {months.map((m, i) => (
+            <button key={m} type="button" aria-pressed={i === k} onClick={() => setK(i)} className={`rounded-xl px-3 py-1.5 text-sm font-semibold transition ${i === k ? "bg-brand-800 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>
+              {label(m)} <span className={`text-[11px] font-normal ${i === k ? "text-white/70" : "text-slate-400"}`}>{wd[i]} days</span>
+            </button>
+          ))}
+        </div>
+        <label className="ml-auto flex items-center gap-2 text-xs font-semibold text-slate-500">
+          Capacity from
+          <select className="input py-1.5" value={basis} onChange={(e) => setBasis(e.target.value as Basis)}>
+            <option value="actual">Actual pcs / shift</option>
+            <option value="cycle">Cycle time (no losses)</option>
+          </select>
+        </label>
+      </div>
+
+      {/* what needs attention */}
+      {loose.length > 0 && (
+        <Warn>
+          <b>{loose.length} FG{loose.length > 1 ? "s" : ""} with production {loose.length > 1 ? "are" : "is"} not fully on a line</b>, so that load is missing here: {loose.map((p) => `${p.code} (${aligned(p.id, live)}% on a line)`).join(", ")}.{" "}
+          <button type="button" className="font-semibold underline" onClick={() => setTab("setup")}>Put on a line</button>
+        </Warn>
+      )}
+      {noCap.length > 0 && <Warn><b>No capacity set for {noCap.map((l) => l.line.name).join(", ")}</b>: type pcs / shift or a cycle time in Lines & models.</Warn>}
+      {few && (
+        <Warn>
+          Only <b>{planned.length} of {products.length} FGs</b> have a production plan now, so most lines look empty and <b>men needed is far too low</b>. A line fills up when its customer&apos;s schedule is <Link className="underline" href="/requirements/upload">uploaded</Link> and its parts are linked to our FG.
+        </Warn>
+      )}
+      {!hasStock && <Warn>No <Link className="underline" href="/fg-stock/monthly">Monthly FG stock</Link> uploaded: production, shifts and men are higher than needed if you have stock.</Warn>}
+
+      {/* the month in four numbers */}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Tile title={`Production ${label(months[k])}`} big={fmt(total)} sub={`${planned.filter((p) => prod[p.id][k] > 0).length} FGs · ${planSaved ? "saved production plan" : "production plan not saved yet"}`} />
+        <Tile title="Busiest line" big={busiest ? `${busiest.line.name} ${pct(busiest.months[k].util)}` : "—"} sub={busiest ? `${fmt1(busiest.months[k].perDay)} of ${busiest.line.max_shifts} shifts / day` : "No line has a plan this month"} />
+        <Tile title="Overloaded lines" big={String(over.length)} tone={over.length ? "text-rose-600" : undefined} sub={over.length ? over.map((l) => `${l.line.name}: ${fmt(l.months[k].short)} pcs short`).join(" · ") : "Every line can make its plan"} />
+        <Tile title="Men needed" big={fmt1(menTotal[k])} tone={gap(k) > 0 ? "text-rose-600" : undefined} sub={manpower ? (gap(k) > 0 ? `${available} available: ${gap(k)} more needed` : few ? `${available} available · only ${planned.length} FGs planned so far` : `${available} available: enough`) : "Available men not set"} />
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex gap-1 rounded-xl bg-slate-200/60 p-1" role="tablist">
+          {TABS.map(([id, name]) => (
+            <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={`rounded-lg px-4 py-1.5 text-sm font-semibold transition ${tab === id ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"}`}>{name}</button>
+          ))}
+        </div>
+        {(msg || pending) && <span role="status" className={`text-sm font-medium ${msg.startsWith("Error") && !pending ? "text-rose-700" : "text-emerald-700"}`}>{pending ? "Saving…" : msg}</span>}
+      </div>
+
+      {tab === "load" && (
+        <div className="card p-4">
+          <p className="mb-3 text-xs text-slate-500">
+            % = shifts needed ÷ shifts the line can run. Click a line to see its models.{" "}
+            <span className="ml-1 whitespace-nowrap">{[STATUS.ok, STATUS.tight, STATUS.over].map((s, i) => <span key={s.word} className={`chip ml-1 ${s.chip}`}>{s.word} {["up to 90%", "90–100%", "over 100%"][i]}</span>)}</span>
+          </p>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 text-[11px] uppercase tracking-wide text-slate-500">
+                  <th className="sticky left-0 z-10 bg-white py-2 pr-3 text-left">Assembly line</th>
+                  {months.map((m, i) => <th key={m} className={`min-w-28 px-3 text-left ${i === k ? "text-slate-900" : ""}`}>{label(m)}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {loads.map((l) => {
+                  const on = open === l.line.id;
+                  const used = l.models.filter((m) => m.qty.some((q) => q > 0));
+                  return (
+                    <Fragment key={l.line.id}>
+                      <tr className={`border-t border-slate-100 ${on ? "bg-slate-50" : ""}`}>
+                        <td className={`sticky left-0 z-10 py-2.5 pr-3 ${on ? "bg-slate-50" : "bg-white"}`}>
+                          <button type="button" aria-expanded={on} onClick={() => setOpen(on ? null : l.line.id)} className="group text-left">
+                            <span className="font-semibold text-slate-900 group-hover:underline">{on ? "▾" : "▸"} {l.line.name}</span>
+                            <span className="block pl-4 text-[11px] text-slate-500">{l.line.fixed_shifts && !l.models.length ? `always ${l.line.fixed_shifts} shift` : `${fmt(pcsPerShift(l.line, null, basis))} pcs / shift`} · max {l.line.max_shifts} / day</span>
+                          </button>
+                        </td>
+                        {l.months.map((m, i) => {
+                          const s = status(m);
+                          return (
+                            <td key={i} className="px-3 py-2.5 align-top" title={`${fmt(m.qty)} pcs · ${fmt1(m.shifts)} shifts in the month · ${s.word}`}>
+                              {m.perDay > 0 ? (
+                                <>
+                                  <div className="flex items-baseline justify-between gap-2">
+                                    <span className={`text-base font-bold tabular-nums ${s.text}`}>{pct(m.util)}</span>
+                                    {m.util > 0.9 && <span className={`text-[10px] font-semibold ${s.text}`}>{s.word}</span>}
+                                  </div>
+                                  <div className="my-1 h-1.5 overflow-hidden rounded-full bg-slate-100"><div className={`h-full rounded-full ${s.bar}`} style={{ width: `${Math.min(100, m.util * 100)}%` }} /></div>
+                                  <div className="text-[11px] tabular-nums text-slate-500">{m.perDay < 0.1 ? "<0.1" : fmt1(m.perDay)} shifts / day</div>
+                                  {m.short > 0 && <div className="text-[11px] font-semibold tabular-nums text-rose-700">{fmt(m.short)} pcs short</div>}
+                                </>
+                              ) : <span className="text-xs text-slate-300">No plan</span>}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                      {on && (
+                        <>
+                          {used.map((m) => (
+                            <tr key={m.product_id} className="bg-slate-50/60 text-xs">
+                              <td className="sticky left-0 z-10 bg-slate-50 py-1.5 pl-4 pr-3">
+                                <span className="font-mono font-semibold text-slate-800">{byId.get(m.product_id)!.code}</span>
+                                <span className="block max-w-56 truncate text-[11px] text-slate-500">{byId.get(m.product_id)!.name} · {fmt(m.pcs)} / shift{m.share_pct < 100 ? ` · ${m.share_pct}% here` : ""}</span>
+                              </td>
+                              {m.qty.map((q, i) => <td key={i} className="px-3 tabular-nums text-slate-700">{q ? `${fmt(Math.round(q))} pcs` : <span className="text-slate-300">—</span>}{q > 0 && m.pcs > 0 && <span className="block text-[11px] text-slate-400">{fmt1(q / m.pcs)} shifts</span>}</td>)}
+                            </tr>
+                          ))}
+                          <tr className="bg-slate-50/60 text-xs"><td colSpan={months.length + 1} className="pb-3 pl-4 pt-1 text-slate-500">{used.length ? `${l.models.length - used.length} more models on this line have no production plan.` : l.models.length ? `${l.models.length} models on this line, none with a production plan.` : "No model on this line."}</td></tr>
+                        </>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <details className="mt-4 rounded-xl bg-slate-50 p-3 text-sm text-slate-600">
+            <summary className="cursor-pointer font-semibold text-slate-800">How it is calculated</summary>
+            <ol className="mt-2 list-decimal space-y-1 pl-5">
+              <li>Pcs / shift = the line&apos;s actual output. From cycle time: net minutes × 60 ÷ cycle time (378 min at 40 sec = 567).</li>
+              <li>Shifts in the month = production qty ÷ pcs / shift, added up for all models of the line.</li>
+              <li>Shifts / day = shifts in the month ÷ working days (Sundays and holidays off).</li>
+              <li>Utilization % = shifts / day ÷ shifts the line can run per day.</li>
+              <li>Men = men / shift × shifts / day (rounded up to 0.1), all lines, + absenteeism cover.</li>
+            </ol>
+          </details>
+        </div>
+      )}
+
+      {tab === "men" && (
+        <div className="card p-4">
+          <div className="mb-3 flex flex-wrap items-end gap-4">
+            {manpower ? (
+              <>
+                <Field label="Men available now" value={available} max={9999} zero onSet={(v) => save("Men available", () => saveRows("plans", [{ ...manpower, available_manpower: v }]))} />
+                <Field label="Absenteeism cover (men)" value={absent} max={9999} zero onSet={(v) => save("Absenteeism cover", () => saveRows("plans", [{ ...manpower, absenteeism_men: v }]))} />
+                <span className="pb-2 text-xs text-slate-500">Same numbers as in the S&OP plan “{manpower.name}”.</span>
+              </>
+            ) : <span className="text-sm text-slate-500">Men available and absenteeism come from Plans (S&OP): create or import a plan there.</span>}
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-right text-sm tabular-nums">
+              <thead>
+                <tr className="border-b border-slate-200 text-[11px] uppercase tracking-wide text-slate-500">
+                  <th className="sticky left-0 bg-white py-2 pr-3 text-left">Assembly line</th><th className="px-3">Men / shift</th>
+                  {months.map((m) => <th key={m} className="min-w-24 px-3">{label(m)}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {loads.map((l) => (
+                  <tr key={l.line.id} className="border-t border-slate-100">
+                    <td className="sticky left-0 bg-white py-2 pr-3 text-left font-semibold text-slate-900">{l.line.name}</td>
+                    <td className="px-3 text-slate-500">{l.line.man_per_shift}</td>
+                    {l.months.map((m, i) => <td key={i} className="px-3">{m.men ? <>{fmt1(m.men)}<span className="block text-[11px] text-slate-400">{fmt1(m.planned)} shifts</span></> : <span className="text-slate-300">—</span>}</td>)}
+                  </tr>
+                ))}
+                <tr className="border-t border-slate-100"><td className="sticky left-0 bg-white py-2 pr-3 text-left">Absenteeism cover</td><td />{months.map((m) => <td key={m} className="px-3">{absent}</td>)}</tr>
+              </tbody>
+              <tfoot className="font-bold">
+                <tr className="border-t-2 border-slate-300"><td className="sticky left-0 bg-white py-2 pr-3 text-left">Men needed</td><td />{menTotal.map((x, i) => <td key={i} className="px-3 text-base">{fmt1(x)}</td>)}</tr>
+                {manpower && <tr><td className="sticky left-0 bg-white py-1 pr-3 text-left">Against {available} available</td><td />{months.map((m, i) => <td key={m} className={`px-3 ${gap(i) > 0 ? "text-rose-700" : "text-emerald-700"}`}>{gap(i) > 0 ? `${gap(i)} more` : gap(i) < 0 ? `${-gap(i)} free` : "exact"}</td>)}</tr>}
+              </tfoot>
+            </table>
+          </div>
+          <p className="mt-3 text-xs text-slate-500">A part shift counts as part of a man (0.2 shift × 1 man = 0.2), as in your Excel: those people work on another line the rest of the day. On an overloaded line the men are for all the shifts needed, also those over the line&apos;s limit.</p>
+        </div>
+      )}
+
+      {tab === "setup" && <Setup loads={loads} products={products} models={live} loose={loose} save={save} pending={pending} />}
+    </div>
+  );
+}
+
+function Setup({ loads, products, models, loose, save, pending }: { loads: ReturnType<typeof lineLoad>[]; products: P[]; models: LineModel[]; loose: P[]; save: Save; pending: boolean }) {
+  const byId = new Map(products.map((p) => [p.id, p]));
+  const looseIds = new Set(loose.map((p) => p.id));
+  const lineName = new Map(loads.map((l) => [l.line.id, l.line.name]));
+  const customers = [...new Set(products.map((p) => p.customer ?? "—"))].sort();
+  const noLine = products.filter((p) => !models.some((m) => m.product_id === p.id));
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-slate-500">
+        Yellow boxes can be changed and are saved at once. A model on two lines at 100% passes through both; 60% + 40% splits it between them.
+        {noLine.length > 0 && <> <b className="text-slate-700">{noLine.length} FGs are on no line yet</b> (marked ● in the lists).</>}
+      </p>
+      <div className="grid items-start gap-3 lg:grid-cols-2">
+        {loads.map(({ line: l, models: ms }) => {
+          const setLine = (what: string, o: Partial<CapLine>) => save(`${l.name}: ${what}`, () => saveRows("lines", [{ ...l, ...o }]));
+          const eff = efficiency(l);
+          return (
+            <section key={l.id} className="card p-4">
+              <div className="flex items-baseline justify-between gap-2">
+                <h2 className="font-semibold text-slate-900">{l.name}</h2>
+                <span className={`text-xs ${eff && eff > 1 ? "font-semibold text-rose-700" : "text-slate-500"}`}>{eff ? `Cycle time gives ${fmt(pcsPerShift(l, null, "cycle"))} / shift · efficiency ${pct(eff)}` : "No cycle time"}</span>
+              </div>
+              <div className="mt-3 flex flex-wrap gap-3">
+                <Field label="Actual pcs / shift" value={l.per_shift_capacity} max={100000} zero onSet={(v) => setLine("pcs / shift", { per_shift_capacity: v! })} />
+                <Field label="Cycle time (sec)" value={l.cycle_time_sec} max={100000} nullable onSet={(v) => setLine("cycle time", { cycle_time_sec: v })} />
+                <Field label="Men / shift" value={l.man_per_shift} max={500} zero onSet={(v) => setLine("men / shift", { man_per_shift: v! })} />
+                <Field label="Net min / shift" value={l.shift_minutes} max={720} onSet={(v) => setLine("net minutes", { shift_minutes: v! })} />
+                <Field label="Max shifts / day" value={l.max_shifts} max={3} onSet={(v) => setLine("max shifts", { max_shifts: v! })} />
+                <Field label="Always runs" value={l.fixed_shifts} max={3} nullable onSet={(v) => setLine("fixed shifts", { fixed_shifts: v })} />
+              </div>
+              <div className="mt-4 text-xs font-semibold text-slate-500">Models on this line ({ms.length})</div>
+              {ms.length > 0 && (
+                <div className="mt-1 max-h-72 overflow-auto">
+                  <table className="w-full text-xs">
+                    <thead className="sticky top-0 bg-white text-[10px] uppercase tracking-wide text-slate-400"><tr><th className="py-1 text-left">Model</th><th className="px-1 text-right">Own cycle (sec)</th><th className="px-1 text-right">% here</th><th className="px-1 text-right">Pcs / shift</th><th /></tr></thead>
+                    <tbody>
+                      {ms.map((m) => {
+                        const p = byId.get(m.product_id)!;
+                        const other = models.filter((x) => x.product_id === p.id && x.line_id !== l.id).map((x) => lineName.get(x.line_id));
+                        const row = { product_id: m.product_id, line_id: m.line_id, share_pct: m.share_pct, cycle_time_sec: m.cycle_time_sec };
+                        return (
+                          <tr key={p.id} className="border-t border-slate-100">
+                            <td className="py-1.5 pr-2"><span className="font-mono font-semibold text-slate-800">{p.code}</span><span className="block max-w-52 truncate text-[11px] text-slate-500" title={p.name}>{p.name}</span>{other.length > 0 && <span className="block text-[11px] text-sky-700">also on {other.join(", ")}</span>}</td>
+                            <td className="px-1 text-right"><Num name={`Cycle time of ${p.code}`} value={m.cycle_time_sec} max={100000} nullable onSet={(v) => save(`${p.code}: cycle time`, () => saveRows("line_models", [{ ...row, cycle_time_sec: v }]))} /></td>
+                            <td className="px-1 text-right"><Num name={`Share of ${p.code}`} value={m.share_pct} max={100} onSet={(v) => save(`${p.code}: share`, () => saveRows("line_models", [{ ...row, share_pct: v }]))} /></td>
+                            <td className="px-1 text-right tabular-nums text-slate-600">{fmt(m.pcs)}</td>
+                            <td className="pl-1 text-right"><button type="button" disabled={pending} aria-label={`Take ${p.code} off ${l.name}`} title="Take off this line" className="px-1 text-slate-400 hover:text-rose-600" onClick={() => save(`${p.code} taken off ${l.name}`, () => deleteRows("line_models", [{ product_id: p.id, line_id: l.id }]))}>✕</button></td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <select className="input mt-2 w-full py-1.5 text-xs" aria-label={`Add a model to ${l.name}`} value="" disabled={pending} onChange={(e) => { const p = byId.get(e.target.value); if (p) save(`${p.code} on ${l.name}`, () => saveRows("line_models", [{ product_id: p.id, line_id: l.id }])); }}>
+                <option value="">+ Add a model to this line…</option>
+                {customers.map((c) => (
+                  <optgroup key={c} label={c}>
+                    {products.filter((p) => (p.customer ?? "—") === c && !ms.some((m) => m.product_id === p.id)).map((p) => <option key={p.id} value={p.id}>{noLine.includes(p) || looseIds.has(p.id) ? "● " : ""}{p.code} · {p.name}</option>)}
+                  </optgroup>
+                ))}
+              </select>
+            </section>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function Tile({ title, big, sub, tone }: { title: string; big: string; sub: string; tone?: string }) {
+  return (
+    <div className="card p-4">
+      <div className="text-xs font-semibold text-slate-500">{title}</div>
+      <div className={`mt-1 text-2xl font-bold tabular-nums ${tone ?? "text-slate-900"}`}>{big}</div>
+      <div className="text-xs text-slate-500">{sub}</div>
+    </div>
+  );
+}
+
+const Warn = ({ children }: { children: React.ReactNode }) => <div className="rounded-xl bg-amber-50 px-4 py-2.5 text-sm text-amber-900 ring-1 ring-amber-200">{children}</div>;
+
+type NumProps = { name: string; value: number | null; max: number; zero?: boolean; nullable?: boolean; onSet: (v: number | null) => void };
+/** Saved on Enter or when leaving the box; a wrong value goes back to the old one. */
+function Num({ name, value, max, zero, nullable, onSet }: NumProps) {
+  return (
+    <input
+      key={String(value)}
+      aria-label={name}
+      inputMode="decimal"
+      defaultValue={value ?? ""}
+      placeholder={nullable ? "—" : "0"}
+      className="w-20 rounded-lg bg-amber-50 px-2 py-1 text-right text-sm font-semibold tabular-nums text-slate-900 outline-none ring-1 ring-amber-200 focus:ring-2 focus:ring-brand-500"
+      onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+      onBlur={(e) => {
+        const s = e.target.value.replace(/,/g, "").trim();
+        const v = s === "" ? null : Number(s);
+        const ok = v === null ? nullable : Number.isFinite(v) && v <= max && (zero ? v >= 0 : v > 0);
+        if (!ok) e.target.value = value == null ? "" : String(value);
+        else if (v !== value) onSet(v);
+      }}
+    />
+  );
+}
+
+const Field = ({ label, ...p }: Omit<NumProps, "name"> & { label: string }) => (
+  <label className="flex flex-col gap-1 text-[11px] font-semibold text-slate-500">{label}<Num name={label} {...p} /></label>
+);

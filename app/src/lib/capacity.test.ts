@@ -1,0 +1,47 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { aligned, lineLoad, pcsPerShift, type CapLine, type LineModel } from "./capacity.ts";
+
+const line = (o: Partial<CapLine>): CapLine => ({ id: "L", name: "L", per_shift_capacity: 0, man_per_shift: 0, cycle_time_sec: null, shift_minutes: 378, max_shifts: 3, fixed_shifts: null, ...o });
+const model = (o: Partial<LineModel>): LineModel => ({ product_id: "p", line_id: "L", share_pct: 100, cycle_time_sec: null, ...o });
+const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 0.005, `${a} != ${b}`);
+
+test("pcs per shift at cycle time = the planner's Sheet1 (378 net minutes)", () => {
+  for (const [ct, pcs] of [[40, 567], [37, 612], [60, 378], [84, 270], [120, 189]]) assert.equal(pcsPerShift(line({ cycle_time_sec: ct }), null, "cycle"), pcs);
+});
+
+test("actual capacity wins; a slower model is scaled by the line's efficiency", () => {
+  const svl = line({ per_shift_capacity: 450, cycle_time_sec: 40 });
+  assert.equal(pcsPerShift(svl, null, "actual"), 450);
+  assert.equal(pcsPerShift(svl, 80, "actual"), 225); // twice the cycle time = half the pieces
+  assert.equal(pcsPerShift(line({ per_shift_capacity: 75 }), null, "cycle"), 75); // no cycle time: the typed capacity
+});
+
+test("workbook Dec-26: TM Ventilation 50,926 pcs at 550 / shift, 26 days", () => {
+  const r = lineLoad(line({ per_shift_capacity: 550, man_per_shift: 4 }), [model({})], { p: [50926] }, [26], "actual").months[0];
+  near(r.shifts, 92.593);
+  near(r.perDay, 3.561); // the 2 shifts planned in the workbook leave 22,326 short
+  near(r.util, 1.187);
+  assert.equal(r.short, 50926 - 550 * 3 * 26); // = 8,026 even with 3 shifts
+});
+
+test("models with different cycle times add up in shifts, not in pieces", () => {
+  const l = line({ per_shift_capacity: 100, cycle_time_sec: 226.8, man_per_shift: 2 });
+  const r = lineLoad(l, [model({}), model({ product_id: "q", cycle_time_sec: 453.6 })], { p: [1000], q: [1000] }, [25], "actual").months[0];
+  near(r.shifts, 30); // 1000 / 100 + 1000 / 50
+  near(r.perDay, 1.2);
+  near(r.men, 2.4);
+});
+
+test("share, fixed shifts and alignment", () => {
+  const ms = [model({ share_pct: 60 }), model({ line_id: "M", share_pct: 30 })];
+  assert.equal(lineLoad(line({ per_shift_capacity: 10 }), ms, { p: [1000] }, [20], "actual").months[0].qty, 600);
+  assert.equal(aligned("p", ms), 90);
+  assert.equal(aligned("x", ms), 0);
+  const pad = lineLoad(line({ man_per_shift: 3, fixed_shifts: 1 }), [], {}, [26], "actual").months[0]; // Pad Printing
+  assert.deepEqual([pad.planned, pad.men], [1, 3]);
+});
+
+test("a model with production on a line without capacity is flagged", () => {
+  assert.equal(lineLoad(line({}), [model({})], { p: [5] }, [26], "actual").noCapacity, true);
+});

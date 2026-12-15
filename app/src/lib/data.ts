@@ -2,7 +2,9 @@ import "server-only";
 import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
 import type { PlanData, Plan } from "@/lib/engine";
-import type { Customer, CustLocation, CustPart, Schedule, ScheduleLine, ShipTo } from "@/lib/demand";
+import { latestDemand, partKey, type Customer, type CustLocation, type CustPart, type Schedule, type ScheduleLine, type ShipTo } from "@/lib/demand";
+import { poRates } from "@/lib/price";
+import type { Holiday, PlanRec, Prod, ProdPlanData, Stock } from "@/lib/prodplan";
 
 async function all<T>(q: PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {
   const { data, error } = await q;
@@ -93,3 +95,26 @@ export async function loadDemandData() {
   return { customers, locations, links, schedules, lines, products, shipTos };
 }
 export type DemandData = Awaited<ReturnType<typeof loadDemandData>>;
+
+/** Everything the production plan is calculated from (Production planning, Capacity & manpower). */
+export async function loadProdPlan(): Promise<ProdPlanData> {
+  const sb = await createClient();
+  const [data, products, stock, plans, holidays, poRate] = await Promise.all([
+    loadDemandData(),
+    all<Prod>(sb.from("products").select("id, code, name, customer, pack_size, price").eq("active", true).order("code")),
+    all<Stock>(sb.from("fg_stock").select("product_id, kind, qty, as_on").in("kind", ["mfg", "mwip", "mwh", "mtr"])),
+    all<PlanRec>(sb.from("prod_plans").select("*")),
+    all<Holiday>(sb.from("holidays").select("day, name").order("day")),
+    poRates(sb),
+  ]);
+  // customer schedules per FG and month: the latest mail of each delivery location, all locations added up
+  const link = new Map(data.links.map((l) => [l.customer_id + "|" + partKey(l.customer_part_no), l.product_id]));
+  const demand: ProdPlanData["demand"] = {};
+  for (const d of latestDemand(data.schedules, data.lines)) {
+    const id = link.get(d.customer_id + "|" + partKey(d.part));
+    if (!id) continue;
+    const m = (demand[id] ??= {});
+    for (const [month, c] of d.cells) m[month] = (m[month] ?? 0) + c.qty;
+  }
+  return { products: products.map((p) => ({ ...p, price: p.price ?? poRate[p.id] ?? null })), demand, stock, plans, holidays };
+}

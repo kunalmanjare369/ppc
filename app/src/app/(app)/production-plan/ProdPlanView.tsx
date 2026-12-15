@@ -4,87 +4,39 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { deleteRows, saveRows } from "@/app/actions";
 import { fmt, money } from "@/lib/format";
-import { addMonths, planMonths, planRow, workDays, type PlanOut } from "@/lib/prodplan";
-
-export type Prod = { id: string; code: string; name: string; customer: string | null; pack_size: number | null; price: number | null };
-export type Stock = { product_id: string; kind: "mfg" | "mwip" | "mwh" | "mtr"; qty: number; as_on: string };
-type Change = { sd?: number; sched?: number; fc?: number };
-export type PlanRec = { month: string; working_days: number; next_working_days: number; safety_days: number; rest_days: number | null; changes: Record<string, Change>; result: Record<string, number>; updated_at: string };
-type Holiday = { day: string; name: string };
-type Props = { products: Prod[]; demand: Record<string, Record<string, number>>; stock: Stock[]; plans: PlanRec[]; holidays: Holiday[] };
-
-const N = 6; // months in the projection
+import { addMonths, HORIZON as N, planRows, planSettings, planStart, workDays, type Change, type Holiday, type ProdPlanData as Props } from "@/lib/prodplan";
 
 const label = (m: string) => new Date(m + "T00:00:00Z").toLocaleDateString("en-GB", { month: "short", year: "2-digit", timeZone: "UTC" }).replace(" ", "-");
 const dmy = (d: string) => d.split("-").reverse().join(".");
 const dayLabel = (d: string) => new Date(d + "T00:00:00Z").toLocaleDateString("en-GB", { day: "2-digit", month: "short", weekday: "short", timeZone: "UTC" });
-const thisMonth = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }).slice(0, 7) + "-01";
 
 export function ProdPlanView(props: Props) {
   // the monthly stock decides the month: a stock of the ~1st plans that month, of the ~20th the next one
-  const asOn = props.stock.map((s) => s.as_on).sort().at(-1) ?? null;
-  const stockMonth = asOn ? asOn.slice(0, 8) + "01" : null;
-  const def = asOn ? (Number(asOn.slice(8)) < 15 ? stockMonth! : addMonths(stockMonth!, 1)) : thisMonth();
+  const { asOn, stockMonth, month: def } = planStart(props.stock);
   const [month, setMonth] = useState(def);
-  const base = stockMonth ?? thisMonth();
+  const base = stockMonth ?? def;
   const months = [...new Set([addMonths(base, -1), base, addMonths(base, 1), addMonths(base, 2), def, ...props.plans.map((p) => p.month)])].sort();
   return <Planner key={month} {...props} month={month} months={months} onMonth={setMonth} asOn={asOn} stockMonth={stockMonth} />;
 }
 
-function Planner({ products, demand, stock, plans, holidays, month, months, onMonth, asOn, stockMonth }: Props & { month: string; months: string[]; onMonth: (m: string) => void; asOn: string | null; stockMonth: string | null }) {
+function Planner({ month, months, onMonth, asOn, stockMonth, ...data }: Props & { month: string; months: string[]; onMonth: (m: string) => void; asOn: string | null; stockMonth: string | null }) {
+  const { demand, plans, holidays } = data;
   const router = useRouter();
   const [pending, start] = useTransition();
   const next = addMonths(month, 1);
-  const saved = plans.find((p) => p.month === month);
-  const hol = new Set(holidays.map((h) => h.day));
-  const ms = Array.from({ length: N + 1 }, (_, i) => addMonths(month, i)); // projection months + the one after (safety stock of the last)
-  const mode = !stockMonth ? "none" : month === stockMonth ? "start" : month === addMonths(stockMonth, 1) ? "next" : "other";
-  const [wd, setWd] = useState(String(saved?.working_days ?? workDays(month, 1, hol)));
-  const [wdNext, setWdNext] = useState(String(saved?.next_working_days ?? workDays(next, 1, hol)));
-  const [sd, setSd] = useState(String(saved?.safety_days ?? 10));
-  const [rest, setRest] = useState(String(saved?.rest_days ?? (mode === "next" ? workDays(stockMonth!, Number(asOn!.slice(8)) + 1, hol) : 0)));
-  const [changes, setChanges] = useState<Record<string, Change>>(saved?.changes ?? {});
+  const { saved, mode, hol, set } = planSettings(data, month);
+  const [wd, setWd] = useState(String(set.wd));
+  const [wdNext, setWdNext] = useState(String(set.wdNext));
+  const [sd, setSd] = useState(String(set.sd));
+  const [rest, setRest] = useState(String(set.rest));
+  const [changes, setChanges] = useState<Record<string, Change>>(set.changes);
   const [cust, setCust] = useState("");
   const [q, setQ] = useState("");
   const [onlyProd, setOnlyProd] = useState(false);
   const [msg, setMsg] = useState("");
 
-  // stock per FG: FG + WIP + warehouse + in transit
-  const st = new Map<string, { fg: number; wip: number; wh: number; tr: number }>();
-  for (const s of stock) {
-    const x = st.get(s.product_id) ?? { fg: 0, wip: 0, wh: 0, tr: 0 };
-    x[({ mfg: "fg", mwip: "wip", mwh: "wh", mtr: "tr" } as const)[s.kind]] += Number(s.qty);
-    st.set(s.product_id, x);
-  }
-  // planning the next month from a ~20th stock: what is still made and dispatched in the stock's month (pro rata by working days left)
-  const prev = stockMonth ? plans.find((p) => p.month === stockMonth) : undefined;
-  const wdS = prev?.working_days ?? (stockMonth ? workDays(stockMonth, 1, hol) : 0);
   const restN = Number(rest) || 0;
-  const carryOf = (id: string) => {
-    if (mode !== "next" || !wdS) return 0;
-    const dispLeft = ((prev?.changes[id]?.sched ?? demand[id]?.[stockMonth!] ?? 0) * restN) / wdS;
-    const prodLeft = prev?.result[id] != null ? (prev.result[id] * restN) / wdS : dispLeft; // no saved plan: production keeps pace with dispatch
-    return Math.round(prodLeft - dispLeft);
-  };
-
-  const rows = products
-    .map((p) => {
-      const c = changes[p.id] ?? {};
-      const baseSched = demand[p.id]?.[month] ?? 0;
-      const baseFc = demand[p.id]?.[next] ?? 0;
-      const s = st.get(p.id) ?? { fg: 0, wip: 0, wh: 0, tr: 0 };
-      const stockQty = s.fg + s.wip + s.wh + s.tr;
-      const sched = c.sched ?? baseSched;
-      const fc = c.fc ?? baseFc;
-      const sdv = c.sd ?? (Number(sd) || 0);
-      const carry = carryOf(p.id);
-      const out: PlanOut = planRow({ sched, fc, wd: Number(wd) || 0, wdNext: Number(wdNext) || 0, sd: sdv, stock: stockQty, pack: p.pack_size || 1, carry });
-      // 6 months ahead: month 1 = the plan above; each closing stock opens the next month
-      const wdArr = ms.map((m, i) => (i === 0 ? Number(wd) || 0 : i === 1 ? Number(wdNext) || 0 : workDays(m, 1, hol)));
-      const proj = planMonths({ sched: ms.map((m, i) => (i === 0 ? sched : i === 1 ? fc : demand[p.id]?.[m] ?? 0)), wd: wdArr, sd: sdv, stock: stockQty, pack: p.pack_size || 1, carry });
-      return { p, c, baseSched, baseFc, sched, fc, sdv, s, stockQty, carry, out, proj };
-    })
-    .filter((r) => r.sched || r.fc || r.stockQty || r.proj.some((o) => o.prod));
+  const { rows, ms, prev, wdS } = planRows(data, month, { wd: Number(wd) || 0, wdNext: Number(wdNext) || 0, sd: Number(sd) || 0, rest: restN, changes });
   const customers = [...new Set(rows.map((r) => r.p.customer ?? "—"))].sort();
   const shown = rows
     .filter((r) => (!cust || (r.p.customer ?? "—") === cust) && (!q || `${r.p.code} ${r.p.name}`.toLowerCase().includes(q.toLowerCase())) && (!onlyProd || r.out.prod > 0))
